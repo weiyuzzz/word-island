@@ -68,9 +68,10 @@ export function prefetchAudioInBackground(rawWords: string[], accent: Accent = "
   void prefetchAudio(rawWords, accent).catch(() => {});
 }
 
-/** 后台补齐：把词库中所有单词的发音缓存补齐（管理员操作用） */
-export async function backfillAllAudio(accent: Accent = "us"): Promise<PrefetchResult> {
-  const rows = await db.select({ word: words.word }).from(words);
+/** 补齐发音缓存：传 userId 时只处理该用户词库，不传则处理全库（管理员维护用） */
+export async function backfillAllAudio(accent: Accent = "us", userId?: number): Promise<PrefetchResult> {
+  const query = db.select({ word: words.word }).from(words);
+  const rows = userId == null ? await query : await query.where(eq(words.userId, userId));
   return prefetchAudio(rows.map((r) => r.word), accent);
 }
 
@@ -81,13 +82,14 @@ export interface AudioStats {
   cached: number;
 }
 
-/** 发音缓存覆盖情况：词库单词数 vs 已缓存数 */
-export async function audioStats(accent: Accent = "us"): Promise<AudioStats> {
-  const [row] = await db
+/** 发音缓存覆盖情况：传 userId 时只统计该用户词库，不传则统计全库 */
+export async function audioStats(accent: Accent = "us", userId?: number): Promise<AudioStats> {
+  const query = db
     .select({
       total: sql<number>`count(distinct ${words.wordKey})::int`,
       cached: sql<number>`count(distinct ${words.wordKey}) filter (where exists (select 1 from ${wordAudio} a where a.word_key = ${words.wordKey} and a.accent = ${accent}))::int`,
     })
     .from(words);
+  const [row] = userId == null ? await query : await query.where(eq(words.userId, userId));
   return { total: row?.total ?? 0, cached: row?.cached ?? 0 };
 }

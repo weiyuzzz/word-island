@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
-import { BookOpen, BookOpenText, ChartColumn, Compass, GraduationCap, House, LogOut, ShieldCheck, Sprout, TreePalm, Trophy } from "lucide-react";
+import { BookOpen, BookOpenText, ChartColumn, Compass, GraduationCap, House, LogOut, Sprout, TreePalm, Trophy } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { logoutAction } from "@/server/actions";
 import { ImmersiveCtx, ToastProvider } from "./ui";
@@ -99,18 +99,6 @@ export function AppShell({ children, user }: { children: ReactNode; user: ShellU
                   </Link>
                 );
               })}
-              {user?.role === "admin" && (
-                <Link
-                  href="/admin"
-                  className={cn(
-                    "flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition",
-                    isActive("/admin") ? "bg-ocean-500 text-white shadow-[0_8px_20px_-8px_rgba(43,138,214,0.7)]" : "text-slate-600 hover:bg-slate-100",
-                  )}
-                >
-                  <ShieldCheck className="h-5 w-5" />
-                  后台管理
-                </Link>
-              )}
             </nav>
             <div className="mt-auto space-y-3">
               {user && (

@@ -10,6 +10,7 @@ import {
   reviewLogs,
   wordProgress,
   words,
+  decks,
 } from "@/db/schema";
 import { and, asc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import { getItemDef, ITEMS } from "@/data/items";
@@ -124,8 +125,9 @@ function pickMode(region: RegionDef, word: WordLike, prefer: QuizMode[] = []): Q
 }
 
 async function loadPool(region: RegionDef, userId: number): Promise<WordRow[]> {
-  const deckRows = await db.select({ id: sql<number>`decks.id` }).from(sql`decks`).where(sql`user_id = ${userId} and slug in (${sql.join(region.deckSlugs.map((s) => sql`${s}`), sql`, `)})`);
-  const deckIds = deckRows.map((d) => d.id);
+  // 探索词池取当前账号的全部词库（含自定义词库），再按区域难度区间过滤。
+  // 旧逻辑只匹配区域写死的 slug，自定义词库用户会取不到任何词。
+  const deckIds = (await db.select({ id: decks.id }).from(decks).where(eq(decks.userId, userId))).map((d) => d.id);
   if (deckIds.length === 0) return [];
   return db
     .select()

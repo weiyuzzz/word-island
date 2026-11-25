@@ -1,5 +1,6 @@
 "use server";
 
+import { cookies } from "next/headers";
 import type { ActionResult } from "@/lib/types";
 import type { ImportFormat, WordInput } from "@/lib/vocab/parse";
 import { claimLoginReward, updateDailyGoal } from "./dashboard";
@@ -18,7 +19,7 @@ import {
   registerAndLogin,
 } from "./auth";
 import { audioStats, backfillAllAudio } from "./audio";
-import { destroySession, requireAdmin } from "./session";
+import { ADMIN_GATE_COOKIE, ADMIN_GATE_MAX_AGE, SESSION_COOKIE, currentUserId, destroySession, requireAdmin } from "./session";
 import {
   addToReadingVocab,
   analyzeSentenceAction,
@@ -232,6 +233,25 @@ export async function loginAction(input: { username: string; password: string })
   return run(() => loginUser(parsed.data.username, parsed.data.password));
 }
 
+/** 后台专用登录：复用账号密码校验，成功后额外写入 12 小时有效的后台校验 cookie。 */
+export async function adminLoginAction(input: { username: string; password: string }) {
+  const parsed = schemas.login.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  const res = await run(() => loginUser(parsed.data.username, parsed.data.password));
+  if (!res.ok) return res;
+  if (res.data.role !== "admin") return { ok: false, error: "需要管理员权限" } as ActionResult<never>;
+  const jar = await cookies();
+  const token = jar.get(SESSION_COOKIE)?.value;
+  if (!token) return { ok: false, error: "登录状态异常，请重试" } as ActionResult<never>;
+  jar.set(ADMIN_GATE_COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: ADMIN_GATE_MAX_AGE,
+  });
+  return res;
+}
+
 export async function registerAction(input: { username: string; password: string }) {
   const parsed = schemas.register.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
@@ -267,11 +287,11 @@ export async function listUsersForAdminAction() {
 }
 
 export async function backfillAudioAction() {
-  return run(() => backfillAllAudio());
+  return run(async () => backfillAllAudio("us", await currentUserId()));
 }
 
 export async function audioStatsAction() {
-  return run(() => audioStats());
+  return run(async () => audioStats("us", await currentUserId()));
 }
 
 // ---------- 书屿 ----------

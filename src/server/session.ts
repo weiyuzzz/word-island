@@ -5,7 +5,9 @@ import { sessions, users } from "@/db/schema";
 import { and, eq, gt } from "drizzle-orm";
 
 export const SESSION_COOKIE = "wi_session";
+export const ADMIN_GATE_COOKIE = "wi_admin_gate";
 const SESSION_DAYS = 30;
+const ADMIN_GATE_SECONDS = 12 * 3600;
 
 // ---------- 密码 ----------
 
@@ -49,6 +51,7 @@ export async function destroySession(): Promise<void> {
   const token = jar.get(SESSION_COOKIE)?.value;
   if (token) await db.delete(sessions).where(eq(sessions.token, token));
   jar.delete(SESSION_COOKIE);
+  jar.delete(ADMIN_GATE_COOKIE);
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {
@@ -91,3 +94,15 @@ export async function requireAdmin(): Promise<SessionUser> {
   if (!user || user.role !== "admin") throw new Error("需要管理员权限");
   return user;
 }
+
+/** 后台独立验证：普通会话 + 管理员身份 + 后台登录时写入的校验 cookie 三者齐全才放行 */
+export async function isAdminGateVerified(): Promise<boolean> {
+  const user = await getSessionUser();
+  if (!user || user.role !== "admin") return false;
+  const jar = await cookies();
+  const token = jar.get(SESSION_COOKIE)?.value;
+  const gate = jar.get(ADMIN_GATE_COOKIE)?.value;
+  return !!token && gate === token;
+}
+
+export const ADMIN_GATE_MAX_AGE = ADMIN_GATE_SECONDS;

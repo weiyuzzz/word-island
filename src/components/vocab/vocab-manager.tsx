@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
-import { AlertCircle, BookOpen, Download, FolderPlus, Loader2, Pencil, Play, Plus, RotateCcw, Search, Share2, Trash2, Upload, X } from "lucide-react";
+import { AlertCircle, AudioLines, BookOpen, Download, FolderPlus, Loader2, Pencil, Play, Plus, RotateCcw, Search, Share2, Trash2, Upload, X } from "lucide-react";
 import type { DeckSummary, ImportResult, WordStatus, WordView } from "@/lib/types";
 import { STATUS_META, proficiencyLabel } from "@/lib/game/srs";
 import { BUILTIN_DECKS } from "@/data/vocabulary";
 import type { ImportFormat, WordInput } from "@/lib/vocab/parse";
 import { cn, formatRelativeTime, percent } from "@/lib/utils";
-import { addWordAction, checkCrossDeckDuplicatesAction, createDeckAction, deleteDeckAction, deleteWordAction, exportDeckAction, getWordsAction, listDecksAction, restoreBuiltinDeckAction, shareDeckAction, updateWordAction } from "@/server/actions";
+import { addWordAction, audioStatsAction, backfillAudioAction, checkCrossDeckDuplicatesAction, createDeckAction, deleteDeckAction, deleteWordAction, exportDeckAction, getWordsAction, listDecksAction, restoreBuiltinDeckAction, shareDeckAction, updateWordAction } from "@/server/actions";
 import { Button, Card, EmptyState, Modal, Pill, ProgressBar, STATUS_TONE, SpeakButton, useToast } from "../ui";
 import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 import { ImportDialog } from "./import-dialog";
@@ -35,7 +35,7 @@ function download(filename: string, content: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function VocabManager({ initialDecks, initialDeckId }: { initialDecks: DeckSummary[]; initialDeckId: number | null }) {
+export function VocabManager({ initialDecks, initialDeckId, initialAudioStats }: { initialDecks: DeckSummary[]; initialDeckId: number | null; initialAudioStats: { total: number; cached: number } }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [decks, setDecks] = useState(initialDecks);
@@ -56,6 +56,8 @@ export function VocabManager({ initialDecks, initialDeckId }: { initialDecks: De
   const [detail, setDetail] = useState<WordView | null>(null);
   const [editing, setEditing] = useState<{ id: number | null; form: WordInput } | null>(null);
   const [pending, startTransition] = useTransition();
+  const [audioStats, setAudioStats] = useState(initialAudioStats);
+  const [backfillMsg, setBackfillMsg] = useState<string | null>(null);
 
   const deck = decks.find((d) => d.id === deckId) ?? null;
   const isCustom = deck?.kind === "custom";
@@ -88,6 +90,17 @@ export function VocabManager({ initialDecks, initialDeckId }: { initialDecks: De
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
+
+  const backfillAudio = () => {
+    setBackfillMsg("正在补齐，视词库大小可能需要几秒到几分钟…");
+    startTransition(async () => {
+      const res = await backfillAudioAction();
+      if (!res.ok) return setBackfillMsg(res.error);
+      setBackfillMsg(`补齐完成：本次下载 ${res.data.fetched} 个，此前已缓存 ${res.data.cached} 个，失败 ${res.data.failed.length} 个`);
+      const stats = await audioStatsAction();
+      if (stats.ok) setAudioStats(stats.data);
+    });
+  };
 
   const refreshDecks = useCallback(async () => {
     const res = await listDecksAction();
@@ -297,6 +310,31 @@ export function VocabManager({ initialDecks, initialDeckId }: { initialDecks: De
 
       {/* Words */}
       <section className="min-w-0 space-y-3">
+        <Card className="p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold"><AudioLines className="h-4 w-4 text-ocean-600" />我的发音缓存</div>
+              <p className="mt-1 text-xs text-slate-500">只统计和补齐你自己词库里的单词。导入时会自动预取，这里可手动补齐存量；缓存后播放不再依赖在线接口。</p>
+            </div>
+            <Button size="sm" variant="secondary" icon={<AudioLines className="h-4 w-4" />} loading={pending} onClick={backfillAudio}>
+              补齐我的发音
+            </Button>
+          </div>
+          <div className="mt-3 rounded-2xl bg-slate-50 p-3.5">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-slate-500">发音缓存覆盖</span>
+              <span className={cn("font-bold tabular-nums", audioStats.total > 0 && audioStats.cached >= audioStats.total ? "text-leaf-600" : "text-ink")}>
+                {audioStats.cached}/{audioStats.total}
+                {audioStats.total > 0 && audioStats.cached >= audioStats.total && " · 全部缓存 ✓"}
+              </span>
+            </div>
+            <ProgressBar value={audioStats.cached} max={Math.max(1, audioStats.total)} className="mt-2" barClassName={audioStats.total > 0 && audioStats.cached >= audioStats.total ? "bg-leaf-500" : "bg-ocean-500"} height="h-2" />
+            {audioStats.total > 0 && audioStats.cached < audioStats.total && (
+              <p className="mt-1.5 text-xs text-slate-400">还有 {audioStats.total - audioStats.cached} 个单词没有本地发音（多为有道无录音的多词短语，播放时会自动回退系统 TTS）。</p>
+            )}
+          </div>
+          {backfillMsg && <p className="mt-3 rounded-xl bg-ocean-50 px-3 py-2 text-xs text-ocean-700">{backfillMsg}</p>}
+        </Card>
         {deck ? (
           <>
             <Card className="p-4">

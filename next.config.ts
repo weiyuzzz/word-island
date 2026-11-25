@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  experimental: { cpus: 1 }, // limit build workers on memory-constrained Pi
   async headers() {
     return [
       {

@@ -195,6 +195,9 @@ function isKnownError(e: unknown): boolean {
     msg.includes("已达到最高等级") ||
     msg.includes("该位置不可建造") ||
     msg.includes("词库名称") ||
+    msg.includes("词库单词不足") ||
+    msg.includes("用户名或密码错误") ||
+    msg.includes("需要管理员权限") ||
     msg.includes("单词已存在") ||
     msg.includes("未找到") ||
     msg.includes("已回答过") ||

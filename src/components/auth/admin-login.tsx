@@ -1,0 +1,82 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { LogIn, ShieldCheck } from "lucide-react";
+import { adminLoginAction } from "@/server/actions";
+
+export function AdminLogin({ hint }: { hint?: string }) {
+  const router = useRouter();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(hint ?? null);
+  const [pending, startTransition] = useTransition();
+
+  const submit = () => {
+    setError(null);
+    startTransition(async () => {
+      const res = await adminLoginAction({ username, password });
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      router.refresh();
+    });
+  };
+
+  return (
+    <div className="grid min-h-[70vh] place-items-center px-4">
+      <div className="w-full max-w-sm">
+        <div className="mb-6 flex flex-col items-center text-center">
+          <span className="grid h-14 w-14 place-items-center rounded-3xl bg-ocean-50 text-ocean-600">
+            <ShieldCheck className="h-7 w-7" />
+          </span>
+          <h1 className="mt-4 text-xl font-bold tracking-tight">后台管理</h1>
+          <p className="mt-1 text-sm text-slate-500">请输入管理员账号密码后继续</p>
+        </div>
+
+        <form
+          className="space-y-3 rounded-3xl border border-slate-100 bg-white p-6 shadow-lift"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <label className="block">
+            <span className="mb-1.5 block text-sm font-medium">管理员用户名</span>
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="username"
+              placeholder="输入管理员用户名"
+              className="h-11 w-full rounded-2xl border border-slate-200 px-3 text-sm outline-none focus:border-ocean-400"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-sm font-medium">密码</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              placeholder="输入密码"
+              className="h-11 w-full rounded-2xl border border-slate-200 px-3 text-sm outline-none focus:border-ocean-400"
+            />
+          </label>
+
+          {error && <p className="rounded-xl bg-coral-50 px-3 py-2 text-sm text-coral-600">{error}</p>}
+
+          <button
+            type="submit"
+            disabled={pending || !username.trim() || !password}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-ocean-500 text-sm font-medium text-white transition hover:bg-ocean-600 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <LogIn className="h-4 w-4" />
+            {pending ? "请稍候…" : "验证并进入"}
+          </button>
+        </form>
+        <p className="mt-4 text-center text-xs text-slate-400">后台验证有效期 12 小时，退出登录后立即失效</p>
+      </div>
+    </div>
+  );
+}
