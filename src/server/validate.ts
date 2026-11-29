@@ -198,6 +198,10 @@ function isKnownError(e: unknown): boolean {
     msg.includes("词库单词不足") ||
     msg.includes("用户名或密码错误") ||
     msg.includes("需要管理员权限") ||
+    msg.includes("未登录") ||
+    // #3：鉴权与限流错误要原样透传，客户端据此区分 401/429 做处理
+    msg.includes("请求过于频繁") ||
+    msg.includes("今日 AI 解析次数已用完") ||
     msg.includes("单词已存在") ||
     msg.includes("未找到") ||
     msg.includes("已回答过") ||

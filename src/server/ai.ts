@@ -2,12 +2,22 @@
  * 可选的 AI 能力（OpenAI 兼容接口）。未配置 key 时功能自动隐藏，不影响主流程。
  * 环境变量：AI_API_KEY / AI_BASE_URL / AI_MODEL
  */
+import { currentUserId } from "./session";
 
 export function aiEnabled(): boolean {
   return Boolean(process.env.AI_API_KEY && process.env.AI_BASE_URL);
 }
 
 export async function callAI(system: string, user: string): Promise<string> {
+  // #3：AI 是第三方付费调用入口，必须先校验服务端会话。伪造 wi_session
+  // cookie 会在 getSessionUser 里因查不到 sessions 记录而返回 null，
+  // currentUserId() 随即抛“未登录”，不会走到第三方调用。
+  await currentUserId();
+  return callAIInternal(system, user);
+}
+
+/** 不含会话校验的底层调用：仅供已鉴权的调用方使用（见 analyzeSentence）。 */
+async function callAIInternal(system: string, user: string): Promise<string> {
   const key = process.env.AI_API_KEY;
   const base = process.env.AI_BASE_URL;
   if (!key || !base) throw new Error("未配置 AI 服务（需要 AI_API_KEY 与 AI_BASE_URL）");
@@ -38,5 +48,7 @@ const GRAMMAR_SYSTEM = `你是雅思阅读长难句精讲老师。给定一个�
 用紧凑的 Markdown 列表，不要客套话。`;
 
 export async function analyzeSentence(quote: string): Promise<string> {
-  return callAI(GRAMMAR_SYSTEM, quote);
+  // 调用方 reading.ts analyzeSentenceAction 已做会话校验，这里不再重复查库：
+  // 每次解析全程只查一次会话（评审意见 2；callAI 保留校验，供其他直接调用方使用）。
+  return callAIInternal(GRAMMAR_SYSTEM, quote);
 }

@@ -384,6 +384,8 @@ export async function addReadingWordAction(input: {
 export async function analyzeSentenceAIAction(quote: string) {
   const parsed = schemas.analyzeSentence.safeParse(quote);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  // #3：会话校验只在内层 analyzeSentenceAction 做一次（伪造 wi_session
+  // 也会在 currentUserId 查库时失败）；这里不重复查会话、不重复扣减配额。
   return run(() => analyzeSentenceAction(parsed.data));
 }
 

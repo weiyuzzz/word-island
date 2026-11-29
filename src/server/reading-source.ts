@@ -12,13 +12,17 @@ import { sql } from "drizzle-orm";
 
 const UA = "WordIsland/1.0 (personal reading practice; contact: admin@localhost)";
 
-async function httpGet(url: string, timeoutMs = 20000): Promise<string> {
+// 导出仅供单测：断言失败错误里不含完整 URL / 密钥（#3 与 #21 联合验收）。
+export async function httpGet(url: string, timeoutMs = 20000): Promise<string> {
   const res = await fetch(url, {
     headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,application/xml,application/json;q=0.9,*/*;q=0.8" },
     signal: AbortSignal.timeout(timeoutMs),
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`请求失败 ${res.status}: ${url}`);
+  // #3 / #21：错误里不再拼接完整 URL。部分上游 URL 的查询串里带 API key
+  //（如 Guardian 的 api-key），一旦拼进错误信息就会随 ingest 错误一路
+  // 透传到客户端/日志。只保留状态码，定位问题靠服务端日志的调用点。
+  if (!res.ok) throw new Error(`请求失败 ${res.status}`);
   return res.text();
 }
 
@@ -208,11 +212,11 @@ export async function fetchBbc(limit = 3): Promise<RawArticle[]> {
           });
           taken++;
         } catch (e) {
-          console.error(`[ingest] bbc ${url} 正文抓取失败`, e);
+          console.error("[ingest] bbc 正文抓取失败", e);
         }
       }
     } catch (e) {
-      console.error(`[ingest] bbc ${feed} 抓取失败`, e);
+      console.error("[ingest] bbc 订阅抓取失败", e);
     }
   }
   return out;
