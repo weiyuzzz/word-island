@@ -136,7 +136,9 @@ export async function ensureSeeded(): Promise<void> {
         coins_earned integer not null default 0,
         xp_earned integer not null default 0,
         sessions_completed integer not null default 0,
-        best_streak integer not null default 0
+        best_streak integer not null default 0,
+        articles_read integer not null default 0,
+        reading_seconds integer not null default 0
       );
       create table if not exists buildings (
         id serial primary key,
@@ -241,6 +243,84 @@ export async function ensureSeeded(): Promise<void> {
         created_at timestamptz not null default now(),
         primary key (word_key, accent)
       );
+      create table if not exists articles (
+        id serial primary key,
+        source text not null default 'manual',
+        title text not null,
+        author text not null default '',
+        url text,
+        topic text not null default 'general',
+        paragraphs jsonb not null,
+        word_count integer not null default 0,
+        level integer not null default 3,
+        vocab_index jsonb not null,
+        expires_at timestamptz,
+        published_at timestamptz,
+        created_at timestamptz not null default now()
+      );
+      create unique index if not exists articles_url_idx on articles(url);
+      create table if not exists article_deliveries (
+        id serial primary key,
+        user_id integer,
+        article_id integer not null references articles(id) on delete cascade,
+        slot text not null,
+        deliver_date text not null,
+        reason text not null default '',
+        status text not null default 'unread',
+        progress_paragraph integer not null default 0,
+        read_seconds integer not null default 0,
+        finished_at timestamptz,
+        created_at timestamptz not null default now()
+      );
+      create unique index if not exists article_deliveries_user_slot_date_idx on article_deliveries(user_id, slot, deliver_date);
+      create table if not exists article_highlights (
+        id serial primary key,
+        user_id integer,
+        article_id integer not null references articles(id) on delete cascade,
+        paragraph_index integer not null,
+        start_offset integer not null,
+        end_offset integer not null,
+        text text not null,
+        color text not null default 'sun',
+        created_at timestamptz not null default now()
+      );
+      create index if not exists article_highlights_user_article_idx on article_highlights(user_id, article_id);
+      create table if not exists island_raids (
+        id serial primary key,
+        user_id integer,
+        day text not null,
+        waves jsonb not null,
+        status text not null default 'active',
+        waves_total integer not null default 0,
+        waves_resolved integer not null default 0,
+        hearts integer not null default 3,
+        max_hearts integer not null default 3,
+        coins_earned integer not null default 0,
+        created_at timestamptz not null default now(),
+        finished_at timestamptz
+      );
+      create index if not exists island_raids_user_day_idx on island_raids(user_id, day);
+      create table if not exists article_notes (
+        id serial primary key,
+        user_id integer,
+        article_id integer not null references articles(id) on delete cascade,
+        paragraph_index integer not null default 0,
+        start_offset integer not null default 0,
+        end_offset integer not null default 0,
+        quote text not null,
+        note_key text not null default '',
+        note_type text not null default 'phrase',
+        content text not null default '',
+        tags jsonb not null default '[]'::jsonb,
+        familiarity text not null default 'unmarked',
+        marked_at timestamptz,
+        ai_analysis text,
+        word_id integer,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+      create index if not exists article_notes_user_idx on article_notes(user_id);
+      create index if not exists article_notes_user_key_idx on article_notes(user_id, note_key);
     `);
     // 给老库补 user_id 列，以及原先作为主键、现在改为普通列的 id
     for (const table of ["players", "decks", "words", "word_progress", "review_logs", "study_sessions", "daily_stats", "buildings", "task_claims", "achievements", "explorations", "player_quests", "inventory", "purchases", "region_progress"]) {
@@ -248,6 +328,8 @@ export async function ensureSeeded(): Promise<void> {
     }
     await tx.execute(sql`
       alter table daily_stats add column if not exists id serial;
+      alter table daily_stats add column if not exists articles_read integer not null default 0;
+      alter table daily_stats add column if not exists reading_seconds integer not null default 0;
       alter table achievements add column if not exists id serial;
       alter table region_progress add column if not exists id serial;
     `);
