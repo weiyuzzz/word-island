@@ -22,15 +22,19 @@ cd word-island
 
 # 3. 改密码：编辑 docker-compose.yml，把两处 change-me-please 换成强密码
 
-# 4. 构建并启动（首次构建约 10 分钟，之后秒起）
+# 4. 构建并启动（首次构建约 10 分钟，之后秒起；migrate 服务会先执行
+#    drizzle/ 下的全部迁移，再启动应用）
 docker compose up -d --build
 
 # 5. 查看状态
 docker compose logs -f app
+docker compose logs migrate   # 应一次成功退出
 curl http://localhost:3000/api/health   # {"ok":true} 即成功
 ```
 
-首次访问任意页面会自动建表并播种 5 个内置词库 / 130 个单词，无需手动迁移。
+首次启动时 migrate 服务先执行数据库迁移，再启动应用；第一个注册的账号
+成为管理员并接管升级前遗留的单人数据。之后每个注册账号都会获得独立的
+内置词库副本（5 库 130 词）与初始玩家档案。
 
 > 内存不足 4GB 时在本地电脑构建 arm64 镜像再导入树莓派：
 > ```bash
@@ -53,6 +57,7 @@ git clone https://github.com/weiyuzzz/word-island.git
 cd word-island
 echo "DATABASE_URL=postgresql://postgres:your-password@127.0.0.1:5432/app_db" > .env
 npm ci
+npm run db:migrate   # 执行 drizzle/ 下的全部迁移（建表 / 补列）；升级存量库前先备份，见 docs/migrations.md
 npm run build
 npm start   # 生产模式；想开机自启用 pm2 或 systemd
 ```
@@ -115,6 +120,6 @@ cloudflared tunnel --url http://localhost:3000
 
 ```bash
 cd word-island && git pull
-docker compose up -d --build   # Docker 方案
-# 或：git pull && npm ci && npm run build && sudo systemctl restart word-island
+docker compose up -d --build   # Docker 方案：migrate 服务先跑迁移再起应用；升级存量库前先备份，见 docs/migrations.md
+# 或：git pull && npm ci && npm run db:migrate && npm run build && sudo systemctl restart word-island
 ```

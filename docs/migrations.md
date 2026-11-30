@@ -1,0 +1,78 @@
+# 数据库迁移（Drizzle Migrations）
+
+数据库结构以 **Drizzle migrations 为唯一事实源**：`src/db/schema.ts` 是模型，
+`drizzle/` 目录下的 SQL 迁移是唯一被执行的建表 / 改表途径。不要再手写建表
+语句——旧版 `ensureSeeded()` 里手写 DDL 建 19 张表，缺 5 张且 `daily_stats`
+缺两列，全新空库第一次答题就可能失败（Issue #1）。
+
+## 改表工作流
+
+```bash
+# 1. 只改 src/db/schema.ts
+# 2. 生成迁移并检查生成的 SQL（表、列、索引、外键是否符合预期）
+npm run db:generate
+# 3. 本地空库实测：删测试库重跑全部测试
+npm test
+# 4. 提交 drizzle/ 下的新迁移 + 快照 + journal
+```
+
+- `npm run db:migrate`（即 `drizzle-kit migrate`）按 `drizzle/meta/_journal.json`
+  的顺序执行迁移，并在 `drizzle.__drizzle_migrations` 里记录已应用的迁移。
+- **不要用 `drizzle-kit push`**：它直接改库结构、不留迁移记录，会让迁移历史
+  与真实库结构脱节，只允许在一次性试验库上用。
+- `ensureSeeded()`（`src/server/player.ts`）不再包含任何 DDL，它只调用
+  `src/db/migrate.ts` 的 `runMigrations()` 执行 drizzle 迁移；首次请求与测试
+  靠它兜底，但部署时的正式路径永远是下面的 migrate 步骤。
+
+## 部署：迁移是独立步骤
+
+Docker Compose（`docker-compose.yml`）的启动顺序是
+`db（健康）→ migrate（`npx drizzle-kit migrate`，成功退出）→ app`，
+app 依赖 `migrate: service_completed_successfully`。非 Docker 部署在
+`npm start` 之前先跑一次 `npm run db:migrate`（见 `docs/deploy-raspberry-pi.md`）。
+
+## 已有迁移
+
+| 迁移 | 内容 |
+| --- | --- |
+| `0000_gorgeous_violations` | 基线：`drizzle-kit generate` 从 `src/db/schema.ts` 生成，覆盖全部 24 张表。唯一手工改动是幂等守卫（建表 / 建索引加 `IF NOT EXISTS`，外键包进 `DO … EXCEPTION WHEN duplicate_object`），不改任何表 / 列 / 约束定义，目的是让同一份迁移能在旧版手写 DDL 建出的存量库上重跑而不报错。重新 `generate`（无 schema 变动时应提示无新迁移）可校验快照与 schema 一致。 |
+| `0001_legacy_adopt` | 存量库收敛：`daily_stats` 补 `articles_read` / `reading_seconds` 两列；用户级表补 `user_id` 列（兜底）；补齐复合唯一索引；删掉会挡住多账号的旧单列唯一约束与冗余的旧自动命名外键。全部语句幂等，全新空库上空跑。没有独立快照（无 schema 变动，`0001_snapshot.json` 是 0000 快照的复本，仅改 `id` / `prevId`）。格式差异：复本是 1 空格缩进，`drizzle-kit generate` 生成的是 2 空格缩进；内容经规范 JSON 比较完全相等，功能无影响。 |
+
+有意保留的旧库差异（不处理，无害，见 0001 头部注释）：
+
+- `daily_stats.id`：旧版建表多出的自增主键列，代码从不读写，保留。
+- `word_audio` 的 `(word_key, accent)` 主键：与 schema 的同列唯一索引等价，共存。
+- `user_id` 不在迁移里回填：首个注册的管理员账号在注册时接管 `user_id` 为
+  NULL 的遗留行（`src/server/auth.ts` `createUserAccount`）。
+
+## 升级存量库：先备份，再迁移
+
+```bash
+# 1. 备份（Docker 部署；在宿主机上执行）
+docker compose exec db pg_dump -U postgres -d app_db > backup-$(date +%F).sql
+# 也可以再备份整个 pgdata 卷：docker run --rm -v word-island_pgdata:/data \
+#   -v "$PWD":/backup busybox tar czf /backup/pgdata-$(date +%F).tar.gz /data
+
+# 2. 验证备份能恢复（恢复到一个空库里，只读检查表与行数）
+# 3. 升级
+git pull
+docker compose up -d --build
+# 4. 检查：migrate 服务一次成功退出；应用日志无报错；表齐全
+docker compose ps
+docker compose exec db psql -U postgres -d app_db -c \
+  "select count(*) from information_schema.tables where table_schema='public';"
+# 应为 24；再查 drizzle.__drizzle_migrations 应有 0000 与 0001 两条记录
+```
+
+回滚：停掉 app，`psql -d app_db < backup-*.sql` 恢复（或恢复 pgdata 卷），
+再启动旧版本镜像。只恢复备份、不删数据，迁移本身不删任何行。
+
+## 常见失败
+
+- **唯一索引建不上（`could not create unique index`）**：库里已有违反唯一性的
+  重行（例如同一 `(user_id, date)` 两条 `daily_stats`）。先备份，再按业务规则
+  合并重行后重跑迁移；迁移是幂等的，已应用的部分不会重跑。
+- **迁移中断后重跑**：直接重跑 `npm run db:migrate` 或重启 compose 即可；
+  0000 / 0001 都是幂等的，`__drizzle_migrations` 会跳过已应用的迁移。
+- **`drizzle-kit generate` 提示快照冲突**：不要手工复制快照文件；快照的 `id` /
+  `prevId` 必须唯一且成链，改表后只通过 `generate` 生成新快照。
