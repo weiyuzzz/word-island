@@ -194,3 +194,7 @@ export function clientIpFromHeaders(headers: Headers): string {
   if (forwarded) return forwarded.split(",")[0]!.trim();
   return headers.get("x-real-ip")?.trim() || "unknown";
 }
+
+// CI GATE TEST — DELIBERATE TYPE ERROR, DO NOT MERGE.
+// 故意写错类型，验证 CI 门禁能拦下坏 PR；验证完立即关闭本 PR 并删分支。
+export const __ciGateDeliberateFail: number = "this-string-is-not-a-number";
