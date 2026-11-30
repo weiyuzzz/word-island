@@ -7,6 +7,7 @@ import { lemmatize, noteKeyFor, type NoteType } from "@/lib/reading/text";
 import { dateKey, normalizeWord, shiftDateKey, shuffle } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
 import { analyzeSentence } from "./ai";
+import { checkAiDailyQuota, refundAiDailyQuota } from "./rate-limit";
 import { bumpDaily, ensureSeeded, lockPlayer, snapshot } from "./player";
 import { currentUserId } from "./session";
 
@@ -776,7 +777,19 @@ export async function addToReadingVocab(input: {
 // ---------- AI 句子解析 ----------
 
 export async function analyzeSentenceAction(quote: string): Promise<string> {
+  // #3：AI 入口鉴权 + 每用户每日配额（唯一扣减点；上层 Server Action
+  // 包装层只做参数校验，不重复查会话、不重复扣减）。未登录抛“未登录”，
+  // 超限抛限流错误，均由 sanitizeError 原样透传给客户端。
+  // 顺序：先鉴权与参数校验，再扣减配额，最后调上游；上游失败（未配置、
+  // 请求失败、超时）时返还本次扣减，不消耗配额。配额用完时不调上游。
+  const uid = await currentUserId();
   const clean = quote.trim();
   if (!clean || clean.length > 600) throw new Error("请先选中一个句子");
-  return analyzeSentence(clean);
+  checkAiDailyQuota(uid);
+  try {
+    return await analyzeSentence(clean);
+  } catch (e) {
+    refundAiDailyQuota(uid);
+    throw e;
+  }
 }

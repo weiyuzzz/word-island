@@ -213,6 +213,9 @@ function fallbackSpeak(text: string): boolean {
 /**
  * 单词发音：走同源代理 /api/tts（服务端转发有道词典高品质发音，美音/英音可选），
  * 代理不可用（如断网）时自动回退到系统 TTS。
+ * #3：/api/tts 要求登录。wi_session 是 SameSite=Lax 的 HttpOnly cookie，
+ * 同源 <audio> 请求浏览器会自动带上它，无需设置 crossOrigin（设置后反走
+ * CORS）；401（未登录）/ 429（限流）都会触发 audio.onerror 回退系统 TTS。
  */
 export function speak(text: string, accent: "us" | "uk" = "us") {
   if (typeof window === "undefined") return false;

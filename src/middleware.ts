@@ -2,7 +2,10 @@ import { NextResponse, type NextRequest } from "next/server";
 
 // 未登录访问任何页面都跳到 /login；登录后由各页面自行渲染。
 // 仅检查 cookie 是否存在，会话有效性在服务端（session.ts）再校验。
-const PUBLIC_PREFIXES = ["/login", "/api/health", "/api/tts"];
+// #3：/api/tts 不再公开——发音代理此前完全公开、无会话校验；
+// 现在 middleware 先拦一道（cookie 不存在即跳登录），路由内再用
+// currentUserId() 查库校验 token 有效性，伪造 wi_session 也过不去。
+const PUBLIC_PREFIXES = ["/login", "/api/health"];
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
