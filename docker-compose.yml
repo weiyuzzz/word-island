@@ -1,5 +1,10 @@
 # 树莓派一键部署：PostgreSQL 16 + 应用，数据落在命名卷里（建议把卷指向 USB/SSD 以减少 SD 卡损耗）
 # 用法：docker compose up -d --build
+# 启动顺序：db（健康检查通过）→ migrate（执行 drizzle/ 下的全部迁移，建表 / 补列）
+#   → app。migrate 服务是独立的迁移步骤；应用首次请求时 ensureSeeded() 也会
+#   再执行一次迁移作为兜底，但不要依赖它——以 migrate 服务的执行结果为准。
+# 升级已部署的存量库时，先备份再启动（见 docs/migrations.md）：迁移是幂等的，
+#   已存在的表会被跳过，缺失的表与列由收敛迁移补齐，数据不会被删除。
 services:
   db:
     image: postgres:16
@@ -16,6 +21,16 @@ services:
       timeout: 5s
       retries: 5
 
+  migrate:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://postgres:change-me-please@db:5432/app_db
+    # 与 drizzle.config.ts 同源的迁移：drizzle/ 目录是唯一事实源
+    command: ["npx", "drizzle-kit", "migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+
   app:
     build: .
     restart: unless-stopped
@@ -26,6 +41,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:

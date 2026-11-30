@@ -2,7 +2,7 @@
 
 一个把「背单词」做成冒险游戏的 Web 应用：答题即战斗、答对即奖励，用金币和经验建设自己的岛屿，把掌握的单词种进词汇花园。
 
-项目基于 Next.js 16 App Router + React 19 + PostgreSQL（Drizzle ORM）+ Tailwind 4，全部数据落在真实数据库里，附带 56 个单元/集成测试。
+项目基于 Next.js 16 App Router + React 19 + PostgreSQL（Drizzle ORM）+ Tailwind 4，全部数据落在真实数据库里，附带单元/集成测试。
 
 ---
 
@@ -94,13 +94,15 @@ cp .env.example .env
 DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/app_db
 ```
 
-> `drizzle.config.json` 里也带有一份同地址的连接串，供 `drizzle-kit push` 使用；生产环境请改为环境变量注入，不要把真实凭据写进仓库。`.env` 已被 `.gitignore` 排除。
+> `drizzle.config.ts` 从环境变量读连接串；`.env` 已被 `.gitignore` 排除。
+> 数据库结构以 Drizzle migrations 为唯一事实源（见 `docs/migrations.md`），
+> 不要用 `drizzle-kit push` 直接改库。
 
-### 3. 安装依赖并建表
+### 3. 安装依赖并执行迁移
 
 ```bash
 npm install
-npx drizzle-kit push --force
+npm run db:migrate
 ```
 
 ### 4. 启动
@@ -120,8 +122,9 @@ npm run dev
 | `npm start` | 启动生产服务器（需先 build） |
 | `npm run typecheck` | TypeScript 类型检查 |
 | `npm run lint` | ESLint |
-| `npx vitest run` | 运行全部测试（56 个，含 6 个 Canvas 几何 + 16 个低多边形 3D 单测） |
-| `npx drizzle-kit push --force` | 把 `src/db/schema.ts` 同步到数据库 |
+| `npx vitest run` | 运行全部测试（含 6 个 Canvas 几何 + 16 个低多边形 3D 单测） |
+| `npm run db:migrate` | 执行 `drizzle/` 下的全部迁移（建表 / 改表唯一途径） |
+| `npm run db:generate` | 改完 `src/db/schema.ts` 后生成新迁移 |
 
 ## 目录结构
 
@@ -197,7 +200,7 @@ src/
 
 ## 测试与注意事项
 
-- 集成测试**不会碰开发数据库**：Vitest 会把 `DATABASE_URL` 的库名替换为 `<库名>_test`（如 `app_db_test`，也可用 `TEST_DATABASE_URL` 显式指定），并拒绝连接非 `_test` 后缀的库。首次运行测试会自动建表并播种，测试数据只写在测试库里。
+- 集成测试**不会碰开发数据库**：Vitest 会把 `DATABASE_URL` 的库名替换为 `<库名>_test`（如 `app_db_test`，也可用 `TEST_DATABASE_URL` 显式指定），并拒绝连接非 `_test` 后缀的库。首次运行测试会自动执行 drizzle 迁移建表并播种，测试数据只写在测试库里。
 - 本地访问请用 `localhost` 而不是 `127.0.0.1`，否则 Next.js dev 会拦截 HMR 的跨域 WebSocket，导致页面交互失效。
 - 若本机配了系统代理，`curl` 访问本地服务需要 `curl --noproxy '*' http://localhost:3000/api/health`。
 - `npm run typecheck`、`npm run lint`、`npm run build` 与 `npx vitest run` 目前全部通过；历史模板里的 React 19 hook 规则报错已一并修正（含学习页答完一题后未回到答题态导致后续题目无法点击的问题）。
