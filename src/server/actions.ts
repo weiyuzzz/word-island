@@ -19,7 +19,7 @@ import {
   registerAndLogin,
 } from "./auth";
 import { audioStats, backfillAllAudio } from "./audio";
-import { ADMIN_GATE_COOKIE, ADMIN_GATE_MAX_AGE, SESSION_COOKIE, currentUserId, destroySession, requireAdmin } from "./session";
+import { ADMIN_GATE_COOKIE, ADMIN_GATE_MAX_AGE, SESSION_COOKIE, currentUserId, destroySession, requireAdmin, sessionCookieOptions } from "./session";
 import {
   addToReadingVocab,
   analyzeSentenceAction,
@@ -243,12 +243,7 @@ export async function adminLoginAction(input: { username: string; password: stri
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   if (!token) return { ok: false, error: "登录状态异常，请重试" } as ActionResult<never>;
-  jar.set(ADMIN_GATE_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: ADMIN_GATE_MAX_AGE,
-  });
+  jar.set(ADMIN_GATE_COOKIE, token, await sessionCookieOptions(ADMIN_GATE_MAX_AGE));
   return res;
 }
 
