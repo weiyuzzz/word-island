@@ -9,7 +9,7 @@ import { getRaidDetail, resolveRaidWave } from "./island-raid";
 import { createSession, finishSession, selfAssess, submitAnswer } from "./study";
 import { claimTask } from "./tasks";
 import { addWord, createDeck, deleteDeck, deleteWord, exportDeck, findCrossDeckDuplicates, getWords, importWords, listDecks, restoreBuiltinDeck, shareDeck, updateWord } from "./vocab";
-import { exportProgress } from "./backup";
+import { exportProgress, importProgress } from "./backup";
 import {
   adminCreateUser,
   adminDeleteUser,
@@ -223,6 +223,19 @@ export async function shareDeckAction(deckId: number) {
 
 export async function exportProgressAction() {
   return run(() => exportProgress());
+}
+
+/** 导入学习进度备份（Issue #14）：content 为 exportProgress 导出的 JSON 文本 */
+export async function importProgressAction(content: string) {
+  return run(() => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content);
+    } catch {
+      throw new Error("备份文件不是有效的 JSON");
+    }
+    return importProgress(parsed as Parameters<typeof importProgress>[0]);
+  });
 }
 
 // ---------- 账号 ----------

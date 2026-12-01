@@ -205,6 +205,15 @@ src/
 - 若本机配了系统代理，`curl` 访问本地服务需要 `curl --noproxy '*' http://localhost:3000/api/health`。
 - `npm run typecheck`、`npm run lint`、`npm run build` 与 `npx vitest run` 目前全部通过；历史模板里的 React 19 hook 规则报错已一并修正（含学习页答完一题后未回到答题态导致后续题目无法点击的问题）。
 
+## 备份与恢复
+
+统计页的「导出备份 / 导入备份」：导出会下载一份 JSON 备份（`word-island-backup-<日期>.json`），导入时选择同一份文件、确认覆盖后即可恢复。备份为 version 2（Issue #14 起）：
+
+- **包含**：玩家档案（金币、经验、连胜、答题总数）、全部词库及其单词、SRS 核心进度（`wordProgress` 单词状态/艾宾浩斯间隔与下次复习时间、`reviewLogs` 答题记录、`studySessions` 学习场次）、探索进度（`explorations` 及其事件）、岛屿保卫战（`islandRaids`）、区域进度（`regionProgress`）、NPC 任务进度（`playerQuests` 进度/目标/领取状态）、已解锁成就、每日统计（含 `coinsEarned` / `xpEarned`）。
+- **不包含**：账号与会话、建筑、任务认领、道具与购买记录、阅读笔记/划词/投递、单词发音缓存——这些与账号绑定或可重建，不属于学习进度备份。version 1 的旧备份（只有玩家、词库、成就、每日统计）仍可导入，缺失的段按空处理。
+- **恢复是幂等的**：同一份备份重复导入不会产生重复行（词库/单词/成就按自然键去重，每日统计与区域进度按自然键覆盖，学习场次与答题记录按内容指纹去重）；导入在单个事务里完成，失败则整体回滚。
+- 已知局限：恢复后的学习场次里嵌套的题目快照仍引用导出时的旧单词 id（仅作历史展示用，不影响 SRS 进度与统计）；`explorations.report[].id` 与 `islandRaids.waves[].wordId` 恢复后同样过期（均为展示用，不影响 SRS 与统计）。
+
 ## 环境变量
 
 | 变量 | 必填 | 说明 |

@@ -1,4 +1,124 @@
 import type { WordInput } from "@/lib/vocab/parse";
+import type { EventPayload, RunReportWord } from "./game/model";
+
+/** 备份文件里的单条单词 SRS 进度：以词库 slug（回退词库名）+ 归一化词形定位单词 */
+export interface BackupWordProgress {
+  deckSlug: string | null;
+  deckName: string;
+  word: string;
+  wordKey: string;
+  status: string;
+  proficiency: number;
+  streak: number;
+  correctCount: number;
+  wrongCount: number;
+  lapses: number;
+  intervalMinutes: number;
+  lastReviewedAt: string | null;
+  nextReviewAt: string | null;
+  firstLearnedAt: string | null;
+  masteredAt: string | null;
+}
+
+export interface BackupReviewLog {
+  deckSlug: string | null;
+  deckName: string;
+  word: string;
+  wordKey: string;
+  /** 导出时的场次 id，仅用于导入时把 reviewLogs.sessionId 映射到恢复后的新场次 */
+  sessionId: number | null;
+  mode: string;
+  correct: boolean;
+  quality: number;
+  responseMs: number;
+  createdAt: string;
+}
+
+export interface BackupStudySession {
+  /** 导出时的场次 id，仅用于导入时映射 reviewLogs.sessionId */
+  id: number;
+  deckSlug: string | null;
+  deckName: string;
+  kind: string;
+  questions: QuestionRecord[];
+  total: number;
+  answered: number;
+  correct: number;
+  currentStreak: number;
+  bestStreak: number;
+  coinsEarned: number;
+  xpEarned: number;
+  bonusCoins: number;
+  bonusXp: number;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface BackupExplorationEvent {
+  eventKey: string;
+  kind: string;
+  position: number;
+  status: string;
+  payload: EventPayload;
+  coinsEarned: number;
+  xpEarned: number;
+  resolvedAt: string | null;
+}
+
+export interface BackupExploration {
+  regionKey: string;
+  status: string;
+  totalEvents: number;
+  resolvedEvents: number;
+  hearts: number;
+  maxHearts: number;
+  answered: number;
+  correct: number;
+  currentStreak: number;
+  bestStreak: number;
+  coinsEarned: number;
+  xpEarned: number;
+  monstersDefeated: number;
+  chestsFound: number;
+  bonusCoins: number;
+  bonusXp: number;
+  itemsFound: string[];
+  report: RunReportWord[];
+  startedAt: string;
+  finishedAt: string | null;
+  events: BackupExplorationEvent[];
+}
+
+export interface BackupIslandRaid {
+  day: string;
+  waves: RaidWave[];
+  status: string;
+  wavesTotal: number;
+  wavesResolved: number;
+  hearts: number;
+  maxHearts: number;
+  coinsEarned: number;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface BackupRegionProgress {
+  regionKey: string;
+  runs: number;
+  eventsResolved: number;
+  monstersDefeated: number;
+  chestsFound: number;
+  lastRunAt: string | null;
+}
+
+/** 备份文件里的单条 NPC 任务进度：以 questKey 自然键定位（playerQuests 有 (userId, questKey) 唯一索引） */
+export interface BackupPlayerQuest {
+  questKey: string;
+  npcKey: string;
+  progress: number;
+  target: number;
+  claimedAt: string | null;
+}
 
 export type WordStatus = "new" | "learning" | "review" | "mastered";
 export type QuizMode = "en2zh" | "zh2en" | "spelling" | "context" | "listen" | "synonym" | "antonym" | "sentence" | "dictation";
@@ -279,14 +399,32 @@ export interface StatsData {
   activeDays: number;
 }
 
+/**
+ * 学习进度备份（JSON）。
+ * version 1：玩家档案、词库（含单词）、成就、每日统计（Issue #14 之前只有这些，
+ * 且 dailyStats 丢 coinsEarned / xpEarned；导入时缺失字段按空处理以便兼容旧备份）。
+ * version 2（Issue #14）：补齐 SRS 核心表 wordProgress / reviewLogs / studySessions，
+ * 以及 explorations（含 events）、islandRaids、regionProgress、playerQuests（NPC 任务进度）；
+ * dailyStats 补齐 coinsEarned / xpEarned / bestStreak / articlesRead / readingSeconds；
+ * decks 增加 slug（导入时按 slug 匹配词库）、player 增加 lastStudyDate /
+ * lastLoginRewardDate。仍未包含：建筑、任务认领（taskClaims）、道具/商城、阅读笔记与投递、
+ * 账号与会话、单词发音缓存（这些可重建或与账号绑定，不属于学习进度备份）。
+ */
 export interface ProgressBackup {
   app: string;
   version: number;
   exportedAt: string;
-  player: { name: string; coins: number; xp: number; streak: number; bestStreak: number; dailyGoal: number; totalAnswered: number; totalCorrect: number };
-  decks: { name: string; kind: string; color: string; description: string; words: WordInput[] }[];
+  player: { name: string; coins: number; xp: number; streak: number; bestStreak: number; dailyGoal: number; totalAnswered: number; totalCorrect: number; lastStudyDate?: string | null; lastLoginRewardDate?: string | null };
+  decks: { slug?: string | null; name: string; kind: string; color: string; description: string; words: WordInput[] }[];
   achievements: { key: string; unlockedAt: string }[];
-  dailyStats: { date: string; newLearned: number; reviewed: number; correct: number; total: number; sessionsCompleted: number }[];
+  dailyStats: { date: string; newLearned: number; reviewed: number; correct: number; total: number; coinsEarned: number; xpEarned: number; sessionsCompleted: number; bestStreak?: number; articlesRead?: number; readingSeconds?: number }[];
+  wordProgress?: BackupWordProgress[];
+  reviewLogs?: BackupReviewLog[];
+  studySessions?: BackupStudySession[];
+  explorations?: BackupExploration[];
+  islandRaids?: BackupIslandRaid[];
+  regionProgress?: BackupRegionProgress[];
+  playerQuests?: BackupPlayerQuest[];
 }
 
 export interface DashboardData {
