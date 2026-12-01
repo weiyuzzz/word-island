@@ -18,7 +18,7 @@ import { MONSTERS, NPCS, REGIONS, getRegion, type RegionDef } from "@/data/world
 import { answerReward, levelFromXp } from "@/lib/game/economy";
 import type { EventKind, EventPayload, EventResult, ClientEventView, ExpeditionSummary, ExpeditionView, MapState, QuestView, RunReportWord, RegionState } from "@/lib/game/model";
 import { ATTACK, availableModes, buildChallenge, isCorrectAnswer, type WordLike } from "@/lib/game/questions";
-import { applyReview, gradeAnswer, initialProgress, type ProgressState } from "@/lib/game/srs";
+import { applyReview, applyWeightReview, gradeAnswer, initialProgress, initialWeightState, type ProgressState, type WeightState } from "@/lib/game/srs";
 import type { ClientQuestion, QuizMode, WordDetail, WordStatus } from "@/lib/types";
 import { pickRandom, shuffle } from "@/lib/utils";
 import { getPlayer, lockPlayer, snapshot, type DbExecutor, type PlayerRow, type Tx } from "./player";
@@ -68,6 +68,20 @@ function toState(p: ProgressRow | undefined): ProgressState {
     intervalMinutes: p.intervalMinutes,
     nextReviewAt: p.nextReviewAt,
     lastReviewedAt: p.lastReviewedAt,
+  };
+}
+
+/** 错词权重与攻克模型状态（Issue #60），与基础 SRS 状态分开存放；与 study.ts 同款接线 */
+function toWeight(p: ProgressRow | undefined): WeightState {
+  if (!p) return initialWeightState();
+  return {
+    weight: p.weight,
+    spellStreak: p.spellStreak,
+    reviewStreak: p.reviewStreak,
+    conquered: p.conquered,
+    wrongCount: p.wrongCount,
+    intervalMinutes: p.intervalMinutes,
+    nextReviewAt: p.nextReviewAt,
   };
 }
 
@@ -466,7 +480,14 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
     const responseMs = Math.max(0, Math.min(10 * 60_000, Math.round(input.responseMs || 0)));
     const quality = gradeAnswer(correct, q.mode, responseMs, false);
     const now = new Date();
-    const next = applyReview(prev, q.mode, quality, now);
+    const srsNext = applyReview(prev, q.mode, quality, now);
+    // 高频错词权重与攻克模型（Issue #60 MF-1）：探索作答与学习会话同样推进权重模型；
+    // 错词池内的词（答错过，或本次答错）按攻克阶梯排期，取代基础 SRS 的间隔
+    const weightNext = applyWeightReview(toWeight(existing), q.mode, correct, now);
+    const inWrongPool = prev.wrongCount > 0 || !correct;
+    const next: ProgressState = inWrongPool
+      ? { ...srsNext, intervalMinutes: weightNext.intervalMinutes, nextReviewAt: weightNext.nextReviewAt }
+      : srsNext;
 
     await tx
       .insert(wordProgress)
@@ -480,6 +501,10 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
         wrongCount: next.wrongCount,
         lapses: next.lapses,
         intervalMinutes: next.intervalMinutes,
+        weight: weightNext.weight,
+        spellStreak: weightNext.spellStreak,
+        reviewStreak: weightNext.reviewStreak,
+        conquered: weightNext.conquered,
         lastReviewedAt: now,
         nextReviewAt: next.nextReviewAt,
         firstLearnedAt: now,
@@ -495,6 +520,10 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
           wrongCount: next.wrongCount,
           lapses: next.lapses,
           intervalMinutes: next.intervalMinutes,
+          weight: weightNext.weight,
+          spellStreak: weightNext.spellStreak,
+          reviewStreak: weightNext.reviewStreak,
+          conquered: weightNext.conquered,
           lastReviewedAt: now,
           nextReviewAt: next.nextReviewAt,
           firstLearnedAt: sql`coalesce(${wordProgress.firstLearnedAt}, ${now.toISOString()}::timestamptz)`,

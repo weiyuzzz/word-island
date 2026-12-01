@@ -1,5 +1,5 @@
 {
-  "id": "1fa918ab-4dc7-4477-a8fb-6884ccf4e45d",
+  "id": "068582d1-f6fa-41d3-9ce0-7ea832435a6f",
   "prevId": "4d823a57-4762-4a76-86d1-647ec4165b62",
   "version": "7",
   "dialect": "postgresql",
@@ -1767,12 +1767,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "admin_verified_until": {
-          "name": "admin_verified_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2178,6 +2172,34 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "weight": {
+          "name": "weight",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "spell_streak": {
+          "name": "spell_streak",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "review_streak": {
+          "name": "review_streak",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "conquered": {
+          "name": "conquered",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "lapses": {
           "name": "lapses",

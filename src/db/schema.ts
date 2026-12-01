@@ -1,6 +1,7 @@
 import {
   boolean,
   customType,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -121,6 +122,12 @@ export const wordProgress = pgTable(
     streak: integer("streak").notNull().default(0),
     correctCount: integer("correct_count").notNull().default(0),
     wrongCount: integer("wrong_count").notNull().default(0),
+    // 高频错词权重与攻克模型（Issue #60）：weight 权重 w，spellStreak 连续拼对 s，
+    // reviewStreak 复习连续答对 k，conquered 是否已攻克
+    weight: doublePrecision("weight").notNull().default(1),
+    spellStreak: integer("spell_streak").notNull().default(0),
+    reviewStreak: integer("review_streak").notNull().default(0),
+    conquered: boolean("conquered").notNull().default(false),
     lapses: integer("lapses").notNull().default(0),
     intervalMinutes: integer("interval_minutes").notNull().default(0),
     lastReviewedAt: timestamp("last_reviewed_at", { withTimezone: true }),
