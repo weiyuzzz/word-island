@@ -96,15 +96,15 @@ export const schemas = {
   }),
   register: z.object({
     username: z.string().trim().min(2).max(20),
-    password: z.string().min(6).max(64),
+    password: z.string().min(8).max(64),
   }),
   adminCreateUser: z.object({
     username: z.string().trim().min(2).max(20),
-    password: z.string().min(6).max(64),
+    password: z.string().min(8).max(64),
   }),
   adminResetPassword: z.object({
     userId: z.number().int().positive(),
-    password: z.string().min(6).max(64),
+    password: z.string().min(8).max(64),
   }),
   adminDeleteUser: z.number().int().positive(),
   // ---------- 书屿 ----------
@@ -202,6 +202,8 @@ function isKnownError(e: unknown): boolean {
     // #3：鉴权与限流错误要原样透传，客户端据此区分 401/429 做处理
     msg.includes("请求过于频繁") ||
     msg.includes("今日 AI 解析次数已用完") ||
+    // #9：登录限流错误同样透传，否则登录页永远只显示通用文案
+    msg.includes("登录失败次数过多") ||
     msg.includes("单词已存在") ||
     msg.includes("未找到") ||
     msg.includes("已回答过") ||

@@ -8,6 +8,7 @@ import { STATUS_META } from "@/lib/game/srs";
 import { cn, percent } from "@/lib/utils";
 import { Card, ProgressBar, Ring, SectionTitle } from "./ui";
 import { ExportProgressButton } from "./export-progress-button";
+import { ImportProgressButton } from "./import-progress-button";
 
 const STATUS_COLORS: Record<string, string> = { new: "#cbd5e1", learning: "#f7c948", review: "#4ea8e6", mastered: "#55bb6a" };
 
@@ -122,7 +123,10 @@ export function StatsView({ data }: { data: StatsData }) {
               累计学习 {data.activeDays} 天 · 答题 {data.totalAnswered} 次
             </p>
           </div>
-          <ExportProgressButton />
+          <div className="flex gap-2">
+            <ImportProgressButton />
+            <ExportProgressButton />
+          </div>
         </div>
       </div>
 

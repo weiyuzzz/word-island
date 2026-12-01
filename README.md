@@ -56,7 +56,7 @@
 | --- | --- |
 | 框架 | Next.js 16.2.6（App Router / Turbopack，页面均为动态渲染） |
 | UI | React 19.2.6、Tailwind CSS 4、lucide-react、recharts |
-| 数据 | PostgreSQL 16、Drizzle ORM 0.45.2、`pg`、16 张表 |
+| 数据 | PostgreSQL 16、Drizzle ORM 0.45.2、`pg`、24 张表 |
 | 测试 | Vitest 5（集成测试连接独立的 `<库名>_test` 测试库） |
 | 语言 | TypeScript 5.9 / ESLint 9 |
 
@@ -122,7 +122,7 @@ npm run dev
 | `npm start` | 启动生产服务器（需先 build） |
 | `npm run typecheck` | TypeScript 类型检查 |
 | `npm run lint` | ESLint |
-| `npx vitest run` | 运行全部测试（含 6 个 Canvas 几何 + 16 个低多边形 3D 单测） |
+| `npx vitest run` | 运行全部测试（101 个，2026-11-30 实测全过；含 6 个 Canvas 几何 + 16 个低多边形 3D 单测） |
 | `npm run db:migrate` | 执行 `drizzle/` 下的全部迁移（建表 / 改表唯一途径） |
 | `npm run db:generate` | 改完 `src/db/schema.ts` 后生成新迁移 |
 
@@ -156,7 +156,7 @@ src/
 │   ├── types.ts  utils.ts
 │   └── __tests__/
 ├── data/                 # 内置词库、区域/怪物/NPC 配置
-└── db/schema.ts          # Drizzle 表结构（16 张表）
+└── db/schema.ts          # Drizzle 表结构（24 张表）
 ```
 
 ## 三种呈现模式
@@ -203,7 +203,16 @@ src/
 - 集成测试**不会碰开发数据库**：Vitest 会把 `DATABASE_URL` 的库名替换为 `<库名>_test`（如 `app_db_test`，也可用 `TEST_DATABASE_URL` 显式指定），并拒绝连接非 `_test` 后缀的库。首次运行测试会自动执行 drizzle 迁移建表并播种，测试数据只写在测试库里。
 - 本地访问请用 `localhost` 而不是 `127.0.0.1`，否则 Next.js dev 会拦截 HMR 的跨域 WebSocket，导致页面交互失效。
 - 若本机配了系统代理，`curl` 访问本地服务需要 `curl --noproxy '*' http://localhost:3000/api/health`。
-- `npm run typecheck`、`npm run lint`、`npm run build` 与 `npx vitest run` 目前全部通过；历史模板里的 React 19 hook 规则报错已一并修正（含学习页答完一题后未回到答题态导致后续题目无法点击的问题）。
+- 门禁状态以 CI 为准：[GitHub Actions](https://github.com/weiyuzzz/word-island/actions)（unit / integration / docker 三个 job 须全绿）。本地 2026-11-30 验证：`npm run typecheck`、`npm run lint`、`npm run build` 与 `npx vitest run`（101 个测试）全部通过；历史模板里的 React 19 hook 规则报错已一并修正（含学习页答完一题后未回到答题态导致后续题目无法点击的问题）。
+
+## 备份与恢复
+
+统计页的「导出备份 / 导入备份」：导出会下载一份 JSON 备份（`word-island-backup-<日期>.json`），导入时选择同一份文件、确认覆盖后即可恢复。备份为 version 2（Issue #14 起）：
+
+- **包含**：玩家档案（金币、经验、连胜、答题总数）、全部词库及其单词、SRS 核心进度（`wordProgress` 单词状态/艾宾浩斯间隔与下次复习时间、`reviewLogs` 答题记录、`studySessions` 学习场次）、探索进度（`explorations` 及其事件）、岛屿保卫战（`islandRaids`）、区域进度（`regionProgress`）、NPC 任务进度（`playerQuests` 进度/目标/领取状态）、已解锁成就、每日统计（含 `coinsEarned` / `xpEarned`）。
+- **不包含**：账号与会话、建筑、任务认领、道具与购买记录、阅读笔记/划词/投递、单词发音缓存——这些与账号绑定或可重建，不属于学习进度备份。version 1 的旧备份（只有玩家、词库、成就、每日统计）仍可导入，缺失的段按空处理。
+- **恢复是幂等的**：同一份备份重复导入不会产生重复行（词库/单词/成就按自然键去重，每日统计与区域进度按自然键覆盖，学习场次与答题记录按内容指纹去重）；导入在单个事务里完成，失败则整体回滚。
+- 已知局限：恢复后的学习场次里嵌套的题目快照仍引用导出时的旧单词 id（仅作历史展示用，不影响 SRS 进度与统计）；`explorations.report[].id` 与 `islandRaids.waves[].wordId` 恢复后同样过期（均为展示用，不影响 SRS 与统计）。
 
 ## 环境变量
 
