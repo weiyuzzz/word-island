@@ -1,6 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { ATTACK, availableModes, buildChallenge, isCorrectAnswer, wordForms } from "../game/questions";
-import { relationsFor } from "@/data/relations";
+import { relationsFor, WORD_RELATIONS } from "@/data/relations";
+import { normalizeWord } from "@/lib/utils";
+
+/** 确定性伪随机数（LCG），供多种子循环复现用 */
+function seededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function mkWord(id: number, word: string) {
+  return { id, word, phonetic: "", pos: "v.", meaning: `${word}释义`, example: "", translation: "" };
+}
+
+/** 同义词/反义词重叠最严重的词池：crucial 与 significant、fundamental 共享反义词 */
+const richPool = [
+  mkWord(11, "crucial"),
+  mkWord(12, "significant"),
+  mkWord(13, "fundamental"),
+  mkWord(14, "prominent"),
+  mkWord(15, "abandon"),
+  mkWord(16, "acquire"),
+];
 
 const word = {
   id: 1,
@@ -42,10 +66,16 @@ describe("探索题型构建器", () => {
 
   it("同义词与反义词题型使用关系表", () => {
     expect(relationsFor("prohibit")?.synonyms).toContain("ban");
-    const syn = buildChallenge("synonym", word, pool, "review", () => 0);
+    // 旧 4 词池里其他词都没有关系表条目，修后干扰项不足会正确降级为拼写题，
+    // 故这里用重叠词池验证同义词/反义词题仍能出 4 选项。
+    const rich = [word, mkWord(11, "crucial"), mkWord(12, "significant"), mkWord(13, "fundamental"), mkWord(14, "prominent")];
+    const syn = buildChallenge("synonym", word, rich, "review", () => 0);
+    expect(syn.mode).toBe("synonym");
     expect(syn.options).toHaveLength(4);
     expect(relationsFor("prohibit")!.synonyms).toContain(syn.correct);
-    const ant = buildChallenge("antonym", word, pool, "review", () => 0);
+    const ant = buildChallenge("antonym", word, rich, "review", () => 0);
+    expect(ant.mode).toBe("antonym");
+    expect(ant.options).toHaveLength(4);
     expect(relationsFor("prohibit")!.antonyms).toContain(ant.correct);
   });
 
@@ -70,5 +100,90 @@ describe("探索题型构建器", () => {
     expect(modes).toContain("zh2en");
     expect(modes).toContain("sentence");
     expect(modes).toContain("synonym");
+  });
+
+  // #7：同义词题干扰项不得含本词反义词，也不得含本词的其他同义词
+  // （后者与 #62 同类：一题多正确答案。crucial 的同义词 essential
+  // 也是 fundamental 的同义词，旧代码会把它抽为干扰项。）
+  it("#7 同义词题干扰项不含本词反义词与其他同义词", () => {
+    const crucial = mkWord(11, "crucial");
+    const synonyms = relationsFor("crucial")!.synonyms.map(normalizeWord);
+    const antonyms = relationsFor("crucial")!.antonyms!.map(normalizeWord);
+    for (let seed = 0; seed < 20; seed++) {
+      const q = buildChallenge("synonym", crucial, richPool, "review", seededRng(seed));
+      expect(q.mode).toBe("synonym");
+      expect(q.options).toHaveLength(4);
+      expect(synonyms).toContain(normalizeWord(q.correct));
+      for (const opt of q.options) {
+        expect(antonyms).not.toContain(normalizeWord(opt));
+        if (normalizeWord(opt) !== normalizeWord(q.correct)) {
+          expect(synonyms).not.toContain(normalizeWord(opt));
+        }
+      }
+    }
+  });
+
+  // #62：反义词题干扰项不得含本词的另一反义词
+  // （crucial 目标 minor 时，trivial 同样是 crucial 的正确反义词。）
+  it("#62 反义词题干扰项不含本词的另一反义词", () => {
+    const crucial = mkWord(11, "crucial");
+    const antonyms = relationsFor("crucial")!.antonyms!.map(normalizeWord);
+    for (let seed = 0; seed < 20; seed++) {
+      const q = buildChallenge("antonym", crucial, richPool, "review", seededRng(seed));
+      expect(q.mode).toBe("antonym");
+      expect(q.options).toHaveLength(4);
+      expect(antonyms).toContain(normalizeWord(q.correct));
+      for (const opt of q.options) {
+        if (normalizeWord(opt) !== normalizeWord(q.correct)) {
+          expect(antonyms).not.toContain(normalizeWord(opt));
+        }
+      }
+    }
+  });
+
+  // #62 验收：关系表 98 词条全表遍历，同义词/反义词题均无多正确答案
+  it("#7/#62 全表遍历：98 词条的同义词与反义词题均无多正确答案", () => {
+    const allWords = Object.keys(WORD_RELATIONS).map((w, i) => mkWord(i + 1, w));
+    for (const [w, rel] of Object.entries(WORD_RELATIONS)) {
+      const wordLike = allWords.find((x) => x.word === w)!;
+      const synonyms = rel.synonyms.map(normalizeWord);
+      const antonyms = (rel.antonyms ?? []).map(normalizeWord);
+      for (let seed = 0; seed < 5; seed++) {
+        const syn = buildChallenge("synonym", wordLike, allWords, "review", seededRng(seed));
+        if (syn.mode === "spelling") continue; // 干扰项不足时降级，跳过
+        expect(syn.options).toHaveLength(4);
+        for (const opt of syn.options) {
+          expect(antonyms).not.toContain(normalizeWord(opt));
+          if (normalizeWord(opt) !== normalizeWord(syn.correct)) {
+            expect(synonyms).not.toContain(normalizeWord(opt));
+          }
+        }
+        if (antonyms.length === 0) continue;
+        const ant = buildChallenge("antonym", wordLike, allWords, "review", seededRng(seed));
+        if (ant.mode === "spelling") continue; // 干扰项不足时降级，跳过
+        expect(ant.options).toHaveLength(4);
+        for (const opt of ant.options) {
+          if (normalizeWord(opt) !== normalizeWord(ant.correct)) {
+            expect(antonyms).not.toContain(normalizeWord(opt));
+          }
+        }
+      }
+    }
+  });
+
+  // 干扰项不足 3 个时降级为拼写题；无反义词时不拿中文释义当正确答案
+  it("#7/#62 干扰项不足时降级为拼写题", () => {
+    const tiny = [word, mkWord(2, "ban"), mkWord(3, "allow")];
+    const syn = buildChallenge("synonym", word, tiny, "review", () => 0);
+    expect(syn.mode).toBe("spelling");
+    expect(syn.correct).toBe("prohibit");
+    const ant = buildChallenge("antonym", word, tiny, "review", () => 0);
+    expect(ant.mode).toBe("spelling");
+    expect(ant.correct).toBe("prohibit");
+    // alternative 有同义词但无反义词：反义词题降级拼写，而非 correct = 中文释义
+    const alt = mkWord(21, "alternative");
+    const altAnt = buildChallenge("antonym", alt, richPool, "review", () => 0);
+    expect(altAnt.mode).toBe("spelling");
+    expect(altAnt.correct).toBe("alternative");
   });
 });
