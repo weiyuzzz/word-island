@@ -90,7 +90,7 @@ export function LoginPanel() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
-                placeholder={mode === "register" ? "至少 6 位" : "输入密码"}
+                placeholder={mode === "register" ? "至少 8 位" : "输入密码"}
                 className="h-11 w-full rounded-2xl border border-slate-200 px-3 text-sm outline-none focus:border-ocean-400"
               />
             </label>
