@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { decks, players, reviewLogs, studySessions, wordProgress, words } from "@/db/schema";
 import { and, asc, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { answerReward, levelFromXp, sessionBonus } from "@/lib/game/economy";
-import { applyReview, applyWeightReview, chooseMode, gradeAnswer, initialProgress, initialWeightState, INTERVAL_LADDER_MINUTES, MASTERED_MIN_INTERVAL, resolveStatus, type ProgressState, type WeightState } from "@/lib/game/srs";
+import { applyReview, applyWeightError, applyWeightReview, chooseMode, gradeAnswer, initialProgress, initialWeightState, INTERVAL_LADDER_MINUTES, MASTERED_MIN_INTERVAL, resolveStatus, type ProgressState, type WeightState } from "@/lib/game/srs";
 import type {
   AnswerResult,
   ClientQuestion,
@@ -600,7 +600,8 @@ function stageForInterval(intervalMinutes: number): number {
  * 用户自评调整复习计划（在原有 SRS 结果之上的增量修正）：
  * - familiar 熟悉：熟练度 +15、间隔上移一档（可能提前进入掌握）
  * - ok 一般：维持原有计划不变
- * - forgotten 遗忘：视为一次 lapse——熟练度 -30、间隔回到 10 分钟、状态下调
+ * - forgotten 遗忘：视为一次 lapse——熟练度 -30、间隔回到 10 分钟、状态下调；
+ *   同时按 #37 裁决进入错词池（wrongCount+1），与学习会话的错词池共用同一口径。
  * 不选择时什么都不发生，完全保留原有 SRS 结果。
  */
 export async function selfAssess(wordId: number, grade: SelfGrade): Promise<SelfAssessResult | null> {
@@ -617,6 +618,11 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
       return { status: prev.status, proficiency: prev.proficiency, nextReviewAt: prev.nextReviewAt?.toISOString() ?? null };
     }
     const now = new Date();
+    // #61 返工：自评遗忘入池时同步维护权重（#60 模型错误侧，见 srs.applyWeightError）：
+    // 首次出错 w=1.0，此后 w×1.5（上限 3.0），s、k 清零；
+    // 只改 weight/spellStreak/reviewStreak，不额外动熟练度/间隔/streak/lapses，
+    // conquered 也不动（已攻克词照样 ×1.5、s/k 清零）。
+    const weightErr = grade === "forgotten" ? applyWeightError(toWeight(p)) : null;
     let next: ProgressState;
     if (grade === "familiar") {
       const proficiency = Math.min(100, prev.proficiency + 15);
@@ -633,7 +639,8 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
         proficiency,
         streak: 0,
         correctCount: prev.correctCount,
-        wrongCount: prev.wrongCount,
+        // #37：自评“遗忘”进入错词池（wrongCount+1），与答错入池同一口径
+        wrongCount: prev.wrongCount + 1,
         lapses: prev.status !== "new" ? prev.lapses + 1 : prev.lapses,
         intervalMinutes: INTERVAL_LADDER_MINUTES[0],
         nextReviewAt: null,
@@ -648,8 +655,12 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
         status: next.status,
         proficiency: next.proficiency,
         streak: next.streak,
+        correctCount: next.correctCount,
+        wrongCount: next.wrongCount,
         lapses: next.lapses,
         intervalMinutes: next.intervalMinutes,
+        // #61 返工：仅自评遗忘入池时同步权重（familiar/ok 不动权重字段）
+        ...(weightErr ? { weight: weightErr.weight, spellStreak: weightErr.spellStreak, reviewStreak: weightErr.reviewStreak } : {}),
         lastReviewedAt: now,
         nextReviewAt: next.nextReviewAt,
         masteredAt: next.status === "mastered" ? sql`coalesce(${wordProgress.masteredAt}, ${now.toISOString()}::timestamptz)` : null,
