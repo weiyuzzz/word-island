@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { islandRaids, players, wordProgress, words } from "@/db/schema";
-import { initialProgress } from "@/lib/game/srs";
+import { initialProgress, initialWeightState } from "@/lib/game/srs";
 import { dateKey, shuffle } from "@/lib/utils";
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { RaidSummary, RaidWave } from "@/lib/types";
@@ -140,8 +140,13 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
     // #38：保卫战答错的词进入错词池（wrongCount+1），与学习会话共用同一错词池
     // （wrongCount > 0 的词即进入错题复习与 countDue 统计）；
     // 只记入池，不改动 SRS 熟练度/间隔等其他字段。无进度行时新建一行。
+    // #61 返工：入池同步维护权重（#60 模型错误侧，与 srs.applyWeightError 同口径）：
+    // 首次出错 w=1.0，此后 w×1.5（上限 3.0），s、k 清零；
+    // 熟练度/间隔/streak/lapses 与 conquered 一律不动（已攻克词照样 ×1.5、s/k 清零）。
+    // SQL 的 CASE 按更新前 wrongCount 判断首错——UPDATE 的 SET 表达式均取旧行值。
     if (!hit) {
       const init = initialProgress();
+      const wInit = initialWeightState();
       await tx
         .insert(wordProgress)
         .values({
@@ -152,6 +157,9 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
           streak: init.streak,
           correctCount: init.correctCount,
           wrongCount: 1,
+          weight: wInit.weight,
+          spellStreak: wInit.spellStreak,
+          reviewStreak: wInit.reviewStreak,
           lapses: init.lapses,
           intervalMinutes: init.intervalMinutes,
           lastReviewedAt: null,
@@ -159,7 +167,12 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
         })
         .onConflictDoUpdate({
           target: wordProgress.wordId,
-          set: { wrongCount: sql`${wordProgress.wrongCount} + 1` },
+          set: {
+            wrongCount: sql`${wordProgress.wrongCount} + 1`,
+            weight: sql`case when ${wordProgress.wrongCount} = 0 then 1.0 else least(3.0, ${wordProgress.weight} * 1.5) end`,
+            spellStreak: 0,
+            reviewStreak: 0,
+          },
         });
     }
     const hearts = hit ? raid.hearts : raid.hearts - 1;

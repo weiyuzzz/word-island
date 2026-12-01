@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { players, reviewLogs, studySessions, wordProgress, words } from "@/db/schema";
-import { applyReview, gradeAnswer, initialProgress } from "@/lib/game/srs";
+import { applyReview, applyWeightError, gradeAnswer, initialProgress } from "@/lib/game/srs";
 import type { QuestionRecord } from "@/lib/types";
 import { createUserAccount } from "../auth";
 import { ensureTodayRaid, getRaidDetail, resolveRaidWave } from "../island-raid";
@@ -70,6 +70,29 @@ async function insertSpellingSession(userId: number, wordId: number, word: strin
 
 describe("Issue #61：错词池口径（自评遗忘 / 保卫战 / 拼写锁定）", () => {
   let testerId = 0;
+
+  /** 为指定词写入一行完全受控的进度行（先清后插），供权重返工用例使用 */
+  async function setProgress(wordId: number, patch: Partial<typeof wordProgress.$inferInsert>) {
+    await db.delete(wordProgress).where(eq(wordProgress.wordId, wordId));
+    await db.insert(wordProgress).values({
+      userId: testerId,
+      wordId,
+      status: "learning",
+      proficiency: 50,
+      streak: 3,
+      correctCount: 5,
+      wrongCount: 1,
+      lapses: 0,
+      intervalMinutes: 1440,
+      weight: 1.5,
+      spellStreak: 2,
+      reviewStreak: 3,
+      conquered: false,
+      lastReviewedAt: new Date(),
+      nextReviewAt: new Date(Date.now() + 1440 * 60_000),
+      ...patch,
+    });
+  }
   beforeAll(async () => {
     await resetDb();
     await ensureSeeded();
@@ -153,7 +176,7 @@ describe("Issue #61：错词池口径（自评遗忘 / 保卫战 / 拼写锁定�
     expect(wrongSession.questions.map((q) => q.wordId)).toContain(wave0.wordId);
   });
 
-  it("#33 拼写错计入错词池与 SRS：dictation 与 spelling 均 wrongCount+1、间隔回 10 分钟", async () => {
+  it("#33 拼写错计入错词池与 SRS：dictation 与 spelling 均 wrongCount+1、会话间隔按 #60 攻克阶梯回 1 天", async () => {
     // 纯函数级锁定：答错（quality 0）时两种拼写题型都 wrongCount+1
     expect(applyReview(initialProgress(), "spelling", 0).wrongCount).toBe(1);
     expect(applyReview(initialProgress(), "dictation", 0).wrongCount).toBe(1);
@@ -173,9 +196,11 @@ describe("Issue #61：错词池口径（自评遗忘 / 保卫战 / 拼写锁定�
     expect(res.statusAfter).toBe("learning");
     const p = await progressOf(q0.wordId);
     expect(p!.wrongCount).toBe(1);
-    expect(p!.intervalMinutes).toBe(10);
-    expect(p!.nextReviewAt!.getTime()).toBeGreaterThan(Date.now() + 9 * 60_000);
-    expect(p!.nextReviewAt!.getTime()).toBeLessThanOrEqual(Date.now() + 11 * 60_000);
+    // #60 已合入：答错即入池，会话间隔取权重模型攻克阶梯（错误分支回 1 天），
+    // 取代基础 SRS 的 10 分钟 lapse 间隔（applyReview 本身仍为 10 分钟，见上）。
+    expect(p!.intervalMinutes).toBe(1440);
+    expect(p!.nextReviewAt!.getTime()).toBeGreaterThan(Date.now() + 23 * 60 * 60_000);
+    expect(p!.nextReviewAt!.getTime()).toBeLessThanOrEqual(Date.now() + 25 * 60 * 60_000);
     const [log] = await db.select().from(reviewLogs).where(eq(reviewLogs.wordId, q0.wordId));
     expect(log.mode).toBe("dictation");
     expect(log.correct).toBe(false);
@@ -238,5 +263,118 @@ describe("Issue #61：错词池口径（自评遗忘 / 保卫战 / 拼写锁定�
     expect(playerAfter.totalAnswered).toBe(playerBefore.totalAnswered + 5);
     expect(playerAfter.totalCorrect).toBe(playerBefore.totalCorrect + 3);
     expect((await db.select().from(players).where(eq(players.id, testerId)))[0].totalAnswered).toBe(playerBefore.totalAnswered + 5);
+  });
+
+  it("#61 返工（纯函数）：applyWeightError 首次出错 w=1.0、此后 ×1.5 上限 3.0、s/k 清零", async () => {
+    // 首次出错：w 定为 1.0（#60 模型），不是 1×1.5
+    expect(applyWeightError({ weight: 1, wrongCount: 0 })).toEqual({ weight: 1, spellStreak: 0, reviewStreak: 0 });
+    // 已在池中：w×1.5
+    expect(applyWeightError({ weight: 1.5, wrongCount: 1 }).weight).toBeCloseTo(2.25, 10);
+    // 上限 3.0
+    expect(applyWeightError({ weight: 2.5, wrongCount: 4 }).weight).toBeCloseTo(3, 10);
+    expect(applyWeightError({ weight: 3, wrongCount: 5 }).weight).toBeCloseTo(3, 10);
+  });
+
+  it("#61 返工：自评遗忘入池同步维护权重（w×1.5、s/k 清零），不额外改间隔", async () => {
+    const fresh = await freshWord();
+    await setProgress(fresh.id, {
+      proficiency: 60,
+      streak: 4,
+      correctCount: 5,
+      wrongCount: 2,
+      weight: 2,
+      spellStreak: 2,
+      reviewStreak: 3,
+      intervalMinutes: 4320,
+      nextReviewAt: new Date(Date.now() + 4320 * 60_000),
+    });
+    const before = await progressOf(fresh.id);
+    const res = await selfAssess(fresh.id, "forgotten");
+    expect(res).not.toBeNull();
+    const p = await progressOf(fresh.id);
+    expect(p!.wrongCount).toBe(3);
+    expect(p!.weight).toBeCloseTo(3, 10); // min(3.0, 2×1.5)，触顶
+    expect(p!.spellStreak).toBe(0);
+    expect(p!.reviewStreak).toBe(0);
+    // 自评遗忘本身的 lapse 效果保留（熟练度 -30、间隔回 10 分钟），
+    // 但权重维护不额外加 lapse：间隔仍是 10 分钟，不是权重模型的 1 天
+    expect(p!.proficiency).toBe(before!.proficiency - 30);
+    expect(p!.intervalMinutes).toBe(10);
+    expect(p!.nextReviewAt!.getTime()).toBeGreaterThan(Date.now() + 9 * 60_000);
+    expect(p!.nextReviewAt!.getTime()).toBeLessThanOrEqual(Date.now() + 11 * 60_000);
+    expect(p!.conquered).toBe(false);
+
+    // 首次出错的词：遗忘后 w=1.0（#60 模型首错口径），s/k 清零
+    const fresh2 = await freshWord();
+    await setProgress(fresh2.id, { proficiency: 60, streak: 4, wrongCount: 0, weight: 1, spellStreak: 2, reviewStreak: 3 });
+    await selfAssess(fresh2.id, "forgotten");
+    const p2 = await progressOf(fresh2.id);
+    expect(p2!.wrongCount).toBe(1);
+    expect(p2!.weight).toBeCloseTo(1, 10);
+    expect(p2!.spellStreak).toBe(0);
+    expect(p2!.reviewStreak).toBe(0);
+  });
+
+  it("#61 返工：保卫战答错入池同步维护权重（w×1.5、s/k 清零），熟练度/间隔/streak 不变；已攻克词 conquered 不动", async () => {
+    const raid = await ensureTodayRaid(testerId);
+    expect(raid).not.toBeNull();
+    const detail = await getRaidDetail(raid!.id);
+    // 前一个用例已解掉 0、1 波，此处从第 2 波开始（hearts 剩 2）
+    const wave2 = detail.waves[2];
+    await setProgress(wave2.wordId, {
+      proficiency: 50,
+      streak: 3,
+      correctCount: 5,
+      wrongCount: 1,
+      lapses: 1,
+      intervalMinutes: 1440,
+      weight: 1.5,
+      spellStreak: 2,
+      reviewStreak: 3,
+      conquered: false,
+      nextReviewAt: new Date(Date.now() + 1440 * 60_000),
+    });
+    const before2 = await progressOf(wave2.wordId);
+    const miss2 = await resolveRaidWave(raid!.id, 2, (wave2.correctIndex + 1) % wave2.options.length);
+    expect(miss2.hit).toBe(false);
+    const p2 = await progressOf(wave2.wordId);
+    expect(p2!.wrongCount).toBe(2);
+    expect(p2!.weight).toBeCloseTo(2.25, 10);
+    expect(p2!.spellStreak).toBe(0);
+    expect(p2!.reviewStreak).toBe(0);
+    // 不加 lapse：熟练度/间隔/streak/lapses/下次复习时间一律不变
+    expect(p2!.proficiency).toBe(before2!.proficiency);
+    expect(p2!.streak).toBe(before2!.streak);
+    expect(p2!.lapses).toBe(before2!.lapses);
+    expect(p2!.intervalMinutes).toBe(before2!.intervalMinutes);
+    expect(p2!.nextReviewAt!.getTime()).toBe(before2!.nextReviewAt!.getTime());
+    expect(p2!.conquered).toBe(false);
+
+    // 第 3 波：已攻克词——权重照样 ×1.5、s/k 清零，conquered 保持 true，间隔不动
+    const wave3 = detail.waves[3];
+    await setProgress(wave3.wordId, {
+      proficiency: 80,
+      streak: 5,
+      correctCount: 10,
+      wrongCount: 3,
+      weight: 2,
+      spellStreak: 3,
+      reviewStreak: 5,
+      conquered: true,
+      intervalMinutes: 21 * 1440,
+      nextReviewAt: new Date(Date.now() + 21 * 86400_000),
+    });
+    const before3 = await progressOf(wave3.wordId);
+    const miss3 = await resolveRaidWave(raid!.id, 3, (wave3.correctIndex + 1) % wave3.options.length);
+    expect(miss3.hit).toBe(false);
+    const p3 = await progressOf(wave3.wordId);
+    expect(p3!.wrongCount).toBe(4);
+    expect(p3!.weight).toBeCloseTo(3, 10); // min(3.0, 2×1.5)，触顶
+    expect(p3!.spellStreak).toBe(0);
+    expect(p3!.reviewStreak).toBe(0);
+    expect(p3!.conquered).toBe(true);
+    expect(p3!.proficiency).toBe(before3!.proficiency);
+    expect(p3!.intervalMinutes).toBe(before3!.intervalMinutes);
+    expect(p3!.nextReviewAt!.getTime()).toBe(before3!.nextReviewAt!.getTime());
   });
 });

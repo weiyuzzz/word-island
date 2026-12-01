@@ -172,3 +172,146 @@ export function proficiencyLabel(p: number): string {
   if (p > 0) return "刚接触";
   return "未学习";
 }
+
+// ---------- 高频错词权重与攻克模型（Issue #60；PD-03/PD-04 已裁决，#35/#36） ----------
+/**
+ * 设计（Perez 2026-11-30 裁决）：
+ * - 权重 w：首次出错 w=1.0；此后每次出错（任何题型）w×1.5，上限 3.0；3 次出错 ⇒ w=2.25（高频阈值）。
+ * - s：连续拼对次数（spelling / dictation 题型）；k：复习中连续答对次数（任何题型）。
+ * - 衰减：s≥3 后，每多一次拼对 w×0.8，下限 0.1（词永不出池）；中间出错则 w×1.5，s、k 清零。
+ * - 间隔阶梯（按 k）：k=0→1 天，k=1→3 天，k=2→7 天，k=3→14 天，k=4→30 天，k=5→攻克。
+ * - 攻克：k=5 且 s≥3 ⇒ w×0.1（下限 0.1），词留在错词池，nextReviewAt 定 21 天后（到期前不参与抽样）。
+ * - 攻克后复查：答对 ⇒ 间隔 ×2（21→42→84 天…），w×0.8；答错 ⇒ w=0.5，间隔回 1 天，攻克撤销，s、k 清零。
+ * - ×1.5 / ×0.8 是设计选择，不是论文数字。
+ *
+ * 实现口径（本函数只负责权重模型本身，与基础 SRS 互不干扰）：
+ * - 本模型只作用于错词池内的词（wrongCount > 0）；池外词答对时原样返回，不推进 s/k。
+ * - 「前 3 次须拼对」以 k 到 5 时 s≥3 计：s 只在连续拼对中累积、出错即清零，k=5 时 s≥3
+ *   意味着本次连续答对 streak 内至少拼对 3 次； streak 内前 3 题是否恰好全是拼写的
+ *   先后顺序不单独追踪（需额外字段，收益小），已在 PR 说明里注明、请 Perez 确认。
+ * - 错题复习（wrong / wrong_dictation）是纯练习，不调用本函数（见 study.ts），
+ *   权重只在普通作答会话中变化；抽样时按 w 加权、攻克未到期词不抽。
+ */
+
+export const WEIGHT_MAX = 3;
+export const WEIGHT_MIN = 0.1;
+export const WEIGHT_ERROR_FACTOR = 1.5;
+export const WEIGHT_DECAY_FACTOR = 0.8;
+export const WEIGHT_CONQUEST_FACTOR = 0.1;
+export const CONQUEST_REVOKE_WEIGHT = 0.5;
+export const CONQUEST_REVIEW_DAYS = 21;
+/** 攻克前间隔阶梯（天），按 k=0..4 */
+export const CONQUEST_LADDER_DAYS = [1, 3, 7, 14, 30] as const;
+
+const DAY_MINUTES = 24 * 60;
+
+/** 拼写类题型：拼对计入 s */
+export function isSpellingMode(mode: QuizMode): boolean {
+  return mode === "spelling" || mode === "dictation";
+}
+
+export interface WeightState {
+  weight: number;
+  spellStreak: number;
+  reviewStreak: number;
+  conquered: boolean;
+  wrongCount: number;
+  intervalMinutes: number;
+  nextReviewAt: Date | null;
+}
+
+export function initialWeightState(): WeightState {
+  return { weight: 1, spellStreak: 0, reviewStreak: 0, conquered: false, wrongCount: 0, intervalMinutes: 0, nextReviewAt: null };
+}
+
+/**
+ * 权重模型错误侧（Issue #60 错误分支，不含间隔/攻克副作用）：
+ * - 首次出错 w=1.0；此后每次出错 w×1.5，上限 3.0；s、k 清零。
+ * - 只返回 weight / spellStreak / reviewStreak：wrongCount、intervalMinutes、
+ *   nextReviewAt 与 conquered 由调用方自行决定。#61 的自评遗忘与保卫战入池
+ *   只做权重维护，不加 SRS lapse 效果——熟练度/间隔/streak/lapses 与
+ *   conquered 一律不动；已攻克词也照此 ×1.5、s/k 清零，conquered 保持不变。
+ * applyWeightReview 的非攻克错误分支复用本函数，保证两处口径一致。
+ */
+export function applyWeightError(prev: Pick<WeightState, "weight" | "wrongCount">): { weight: number; spellStreak: 0; reviewStreak: 0 } {
+  const weight = prev.wrongCount === 0 ? 1 : Math.min(WEIGHT_MAX, prev.weight * WEIGHT_ERROR_FACTOR);
+  return { weight, spellStreak: 0, reviewStreak: 0 };
+}
+
+/**
+ * 按权重模型推进一次作答后的错词状态。只改权重模型字段（weight / s / k /
+ * conquered / wrongCount / intervalMinutes / nextReviewAt），不碰熟练度与状态，
+ * 调用方（study.ts）负责与 applyReview 的结果合并。
+ */
+export function applyWeightReview(prev: WeightState, mode: QuizMode, correct: boolean, now: Date = new Date()): WeightState {
+  const atDays = (days: number): Date => new Date(now.getTime() + days * DAY_MINUTES * 60_000);
+
+  if (!correct) {
+    if (prev.conquered) {
+      // 攻克后复查答错：w=0.5，间隔回 1 天，攻克撤销，s、k 清零
+      return {
+        weight: CONQUEST_REVOKE_WEIGHT,
+        spellStreak: 0,
+        reviewStreak: 0,
+        conquered: false,
+        wrongCount: prev.wrongCount + 1,
+        intervalMinutes: DAY_MINUTES,
+        nextReviewAt: atDays(1),
+      };
+    }
+    // 首次出错 w=1.0；此后每次出错 w×1.5，上限 3.0；s、k 清零，间隔回 1 天
+    // （权重部分复用 applyWeightError，与 #61 自评/保卫战入池同口径）
+    const wErr = applyWeightError(prev);
+    return {
+      ...wErr,
+      conquered: false,
+      wrongCount: prev.wrongCount + 1,
+      intervalMinutes: DAY_MINUTES,
+      nextReviewAt: atDays(1),
+    };
+  }
+
+  // 池外词答对：权重模型不生效
+  if (prev.wrongCount === 0) return prev;
+
+  if (prev.conquered) {
+    // 攻克后复查答对：间隔 ×2，w×0.8（下限 0.1），保持攻克
+    const intervalMinutes = Math.max(prev.intervalMinutes, CONQUEST_REVIEW_DAYS * DAY_MINUTES) * 2;
+    return {
+      ...prev,
+      weight: Math.max(WEIGHT_MIN, prev.weight * WEIGHT_DECAY_FACTOR),
+      intervalMinutes,
+      nextReviewAt: new Date(now.getTime() + intervalMinutes * 60_000),
+    };
+  }
+
+  const spelling = isSpellingMode(mode);
+  const spellStreak = spelling ? prev.spellStreak + 1 : prev.spellStreak;
+  const reviewStreak = Math.min(prev.reviewStreak + 1, 5);
+  let weight = prev.weight;
+  // 衰减：s≥3 后，每多一次拼对（即本次使 s 达到 4 及以上）w×0.8，下限 0.1；
+  // 非拼写答对只推进 k 与间隔阶梯，不衰减 w
+  if (spelling && spellStreak >= 4) weight = Math.max(WEIGHT_MIN, weight * WEIGHT_DECAY_FACTOR);
+  // 攻克：k=5 且 s≥3 ⇒ w×0.1（下限 0.1），21 天后复查
+  if (reviewStreak >= 5 && spellStreak >= 3) {
+    return {
+      weight: Math.max(WEIGHT_MIN, weight * WEIGHT_CONQUEST_FACTOR),
+      spellStreak,
+      reviewStreak,
+      conquered: true,
+      wrongCount: prev.wrongCount,
+      intervalMinutes: CONQUEST_REVIEW_DAYS * DAY_MINUTES,
+      nextReviewAt: atDays(CONQUEST_REVIEW_DAYS),
+    };
+  }
+  const intervalDays = CONQUEST_LADDER_DAYS[Math.min(reviewStreak, 4)];
+  return {
+    weight,
+    spellStreak,
+    reviewStreak,
+    conquered: false,
+    wrongCount: prev.wrongCount,
+    intervalMinutes: intervalDays * DAY_MINUTES,
+    nextReviewAt: atDays(intervalDays),
+  };
+}
