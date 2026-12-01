@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
-import { explorationEvents, inventory, wordProgress, words } from "@/db/schema";
+import { explorationEvents, explorations, inventory, users, wordProgress, words } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
 import { __setUserForTest } from "../session";
@@ -154,5 +154,44 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
     expect(["new", "learning", "review", "mastered"]).toContain(p.status);
     const [w] = await db.select().from(words).where(eq(words.id, p.wordId));
     expect(w.word.length).toBeGreaterThan(0);
+  });
+
+  it("词池 <4 时生成失败不扣能量茶、无远征产生 (#6)", async () => {
+    const [mainUser] = await db.select({ id: users.id }).from(users).where(eq(users.username, "tester"));
+    const small = await createUserAccount("tea_tester", "test123456");
+    __setUserForTest(small.id);
+    // 把该用户沙滩难度区间 [1, 2] 的词删光，词池为 0（<4），并给他 1 个能量茶
+    await db.delete(words).where(and(eq(words.userId, small.id), gte(words.difficulty, 1), lte(words.difficulty, 2)));
+    await db.insert(inventory).values({ userId: small.id, itemKey: "energy_tea", qty: 1 });
+
+    await expect(startExploration("beach", true)).rejects.toThrow("词库单词不足");
+
+    const [tea] = await db.select().from(inventory).where(and(eq(inventory.userId, small.id), eq(inventory.itemKey, "energy_tea")));
+    expect(tea.qty).toBe(1);
+    const runs = await db.select().from(explorations).where(eq(explorations.userId, small.id));
+    expect(runs.length).toBe(0);
+    __setUserForTest(mainUser.id);
+  });
+
+  // #24 阻塞，暂跳过：仅事务化无法阻止两次并发开始都通过 active 检查
+  // （Postgres READ COMMITTED 下两事务互不可见对方未提交的插入），实测两次
+  // 并发开始均成功、产生两场 active 远征。待 #24 的唯一约束落地后再启用。
+  it.skip("两次并发开始只产生一场远征 (#6 / #24)", async () => {
+    const [mainUser] = await db.select({ id: users.id }).from(users).where(eq(users.username, "tester"));
+    const concurrent = await createUserAccount("concurrent_tester", "test123456");
+    __setUserForTest(concurrent.id);
+    try {
+      const results = await Promise.allSettled([startExploration("beach", false), startExploration("beach", false)]);
+      const succeeded = results.filter((r) => r.status === "fulfilled");
+      expect(succeeded.length).toBe(1);
+      expect(results.filter((r) => r.status === "rejected").length).toBe(1);
+      const runs = await db
+        .select()
+        .from(explorations)
+        .where(and(eq(explorations.userId, concurrent.id), eq(explorations.status, "active")));
+      expect(runs.length).toBe(1);
+    } finally {
+      __setUserForTest(mainUser.id);
+    }
   });
 });

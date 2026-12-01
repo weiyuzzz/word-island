@@ -1,11 +1,15 @@
 import { db } from "@/db";
 import {
   achievements,
+  articleDeliveries,
+  articleHighlights,
+  articleNotes,
   buildings,
   dailyStats,
   decks,
   explorations,
   inventory,
+  islandRaids,
   players,
   playerQuests,
   purchases,
@@ -25,6 +29,7 @@ import { levelFromXp } from "@/lib/game/economy";
 import { normalizeWord } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
 import { createSession, hashPassword, requireAdmin, verifyPassword } from "./session";
+import { checkLoginRateLimit, recordLoginFailure, resetLoginFailures } from "./rate-limit";
 import { ensureSeeded } from "./player";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>;
@@ -46,12 +51,16 @@ const USER_OWNED_TABLES = [
   inventory,
   purchases,
   regionProgress,
+  articleDeliveries,
+  articleHighlights,
+  articleNotes,
+  islandRaids,
 ] as const;
 
 function validateCredentials(username: string, password: string) {
   const name = username.trim();
   if (!/^[a-zA-Z0-9_\u4e00-\u9fa5]{2,20}$/.test(name)) throw new Error("用户名需为 2-20 位字母、数字、下划线或中文");
-  if (password.length < 6) throw new Error("密码至少 6 位");
+  if (password.length < 8) throw new Error("密码至少 8 位");
   if (password.length > 64) throw new Error("密码过长");
   return name;
 }
@@ -106,10 +115,29 @@ export async function createUserAccount(username: string, password: string): Pro
   });
 }
 
-export async function loginUser(username: string, password: string): Promise<{ id: number; username: string; role: string }> {
+/**
+ * 登录（#9 限流）：
+ * - 先查限流再验密码：同一用户名 15 分钟内连续失败 5 次（或同一 IP 连续
+ *   失败 20 次）后直接抛限流错误（429，见 rate-limit.ts 的阈值注释），
+ *   不查库、不跑 scrypt；锁定期间的试探不延长锁定。
+ * - 失败记一次（含不存在的用户名，错误文案与存在用户一致，不泄露用户
+ *   是否存在）；成功后该用户名与该 IP 的失败计数清零，正常登录不受影响。
+ * - 内存限流只做单机防护（同 #3 的 AI/TTS 限流）；现有用户密码不受影响。
+ */
+export async function loginUser(
+  username: string,
+  password: string,
+  opts: { ip?: string } = {},
+): Promise<{ id: number; username: string; role: string }> {
   await ensureSeeded();
-  const [user] = await db.select().from(users).where(eq(users.username, username.trim()));
-  if (!user || !verifyPassword(password, user.passwordHash)) throw new Error("用户名或密码错误");
+  const name = username.trim();
+  checkLoginRateLimit(name, opts.ip);
+  const [user] = await db.select().from(users).where(eq(users.username, name));
+  if (!user || !verifyPassword(password, user.passwordHash)) {
+    recordLoginFailure(name, opts.ip);
+    throw new Error("用户名或密码错误");
+  }
+  resetLoginFailures(name, opts.ip);
   await createSession(user.id);
   return { id: user.id, username: user.username, role: user.role };
 }
@@ -174,7 +202,7 @@ export async function adminCreateUser(username: string, password: string): Promi
 
 export async function adminResetPassword(userId: number, newPassword: string): Promise<void> {
   await requireAdmin();
-  if (newPassword.length < 6) throw new Error("密码至少 6 位");
+  if (newPassword.length < 8) throw new Error("密码至少 8 位");
   await db.update(users).set({ passwordHash: hashPassword(newPassword) }).where(eq(users.id, userId));
   // 重置密码后让该用户的所有会话失效
   await db.delete(sessions).where(eq(sessions.userId, userId));
