@@ -292,18 +292,21 @@ export async function submitAnswer(input: SubmitAnswerInput): Promise<AnswerResu
     const prev = toState(existing);
 
     if (q.answered) {
-      const [p] = await tx.select().from(players).orderBy(players.id).limit(1);
-      // 纯拼写等模式允许对同一题多次作答：重复提交不发奖，但若本次确实拼对了，
-      // 返回 correct=true 以便客户端展示「回答正确」而不是沿用首次的错误结果
-      const recheck = isCorrect(q, input.answer);
+      // 与 exploration.ts 的 resolveEvent 对齐：只取当前用户的玩家档案并加行锁，
+      // 不能用无 userId 过滤的 orderBy(id).limit(1)（会返回全库 id 最小的玩家）。
+      const player = await lockPlayer(tx, uid);
+      // 重复提交不发奖。correct 返回首次作答的存储值（与 DB / 会话统计一致）；
+      // 本次重试是否拼对另用 retryCorrect 标明，供客户端展示重试反馈。
+      const retryCorrect = isCorrect(q, input.answer);
       return {
-        correct: Boolean(q.wasCorrect) || recheck,
+        correct: Boolean(q.wasCorrect),
+        retryCorrect,
         correctAnswer: q.correct,
         word: toDetail(word),
         reward: { coins: 0, xp: 0, streakBonus: 0 },
         quality: q.wasCorrect ? 2 : 0,
         sessionStreak: session.currentStreak,
-        player: snapshot(p),
+        player: snapshot(player),
         leveledUp: false,
         statusBefore: prev.status,
         statusAfter: prev.status,
