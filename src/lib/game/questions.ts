@@ -104,10 +104,32 @@ export function buildChallenge(
       return { ...base, mode: "listen", options: shuffle([word.meaning, ...meanings], rng), correct: word.meaning };
     }
     case "synonym": {
-      const target = pickRandom(rel?.synonyms ?? [], 1, rng)[0] ?? word.meaning;
-      const allSynonyms = Object.values(relationsFor(word.word) ?? {}).flat();
+      // 同义词题：正确答案只能取自本词的同义词表；关系数据缺失时无法出题，
+      // 降级为拼写题（与学习页 buildQuestion 的兜底一致），不再用目标词释义充当答案。
+      const synonyms = rel?.synonyms ?? [];
+      const target = pickRandom(synonyms, 1, rng)[0];
+      if (!target) {
+        return { ...base, mode: "spelling", prompt: blank?.blanked ?? null, correct: word.word };
+      }
+      // 干扰项只用“其他词的同义词”池：本词的其余同义词也是正确答案、反义词一眼可排除，
+      // 两者都不能作干扰项；目标词本身同样排除。
+      const own = new Set([...synonyms, ...(rel?.antonyms ?? []), word.word].map((s) => normalizeWord(s)));
       const poolSynonyms = others.flatMap((o) => relationsFor(o.word)?.synonyms ?? []);
-      const distractors = uniqueDistractors([...poolSynonyms, ...allSynonyms], 3, (s) => s === target, rng);
+      const distractors = uniqueDistractors(poolSynonyms, 3, (s) => own.has(normalizeWord(s)), rng);
+      if (distractors.length < 3) {
+        // 同义词池不足时，用其他词的词形补足（选项须保持同为英文词形，不用中文释义）；
+        // 仍不足 3 个则降级为拼写题。
+        const extra = uniqueDistractors(
+          others.flatMap((o) => wordForms(o.word)),
+          3 - distractors.length,
+          (s) => own.has(normalizeWord(s)) || distractors.some((d) => normalizeWord(d) === normalizeWord(s)),
+          rng,
+        );
+        distractors.push(...extra);
+      }
+      if (distractors.length < 3) {
+        return { ...base, mode: "spelling", prompt: blank?.blanked ?? null, correct: word.word };
+      }
       return { ...base, mode: "synonym", options: shuffle([target, ...distractors], rng), correct: target };
     }
     case "antonym": {
