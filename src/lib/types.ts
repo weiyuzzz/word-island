@@ -220,6 +220,12 @@ export interface AnswerResult {
   proficiency: number;
   nextReviewAt: string | null;
   alreadyAnswered: boolean;
+  /**
+   * 仅在 alreadyAnswered 为 true 的重复提交时有意义：本次重试作答本身是否拼对。
+   * correct 始终返回首次作答的存储值（与 DB / 会话统计一致），重试拼对不改写它，
+   * 客户端用本字段展示“重试拼对”的反馈。
+   */
+  retryCorrect?: boolean;
 }
 
 export interface AchievementView {

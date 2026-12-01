@@ -1,6 +1,6 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { ActionResult } from "@/lib/types";
 import type { ImportFormat, WordInput } from "@/lib/vocab/parse";
 import { claimLoginReward, updateDailyGoal } from "./dashboard";
@@ -35,6 +35,7 @@ import {
 } from "./reading";
 import { importManualArticle, ingestNews, ingestSource } from "./reading-source";
 import { sanitizeError, schemas } from "./validate";
+import { clientIpFromHeaders } from "./rate-limit";
 
 async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
   try {
@@ -240,17 +241,28 @@ export async function importProgressAction(content: string) {
 
 // ---------- 账号 ----------
 
+/** 登录的客户端 IP（#9 IP 维度限流用）：无请求上下文（如测试）时返回 undefined，只按用户名限流。 */
+async function loginClientIp(): Promise<string | undefined> {
+  try {
+    return clientIpFromHeaders(await headers());
+  } catch {
+    return undefined;
+  }
+}
+
 export async function loginAction(input: { username: string; password: string }) {
   const parsed = schemas.login.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  return run(() => loginUser(parsed.data.username, parsed.data.password));
+  const ip = await loginClientIp();
+  return run(() => loginUser(parsed.data.username, parsed.data.password, { ip }));
 }
 
 /** 后台专用登录：复用账号密码校验，成功后额外写入 12 小时有效的后台校验 cookie。 */
 export async function adminLoginAction(input: { username: string; password: string }) {
   const parsed = schemas.login.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  const res = await run(() => loginUser(parsed.data.username, parsed.data.password));
+  const ip = await loginClientIp();
+  const res = await run(() => loginUser(parsed.data.username, parsed.data.password, { ip }));
   if (!res.ok) return res;
   if (res.data.role !== "admin") return { ok: false, error: "需要管理员权限" } as ActionResult<never>;
   const jar = await cookies();

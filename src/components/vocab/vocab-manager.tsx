@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { AlertCircle, AudioLines, BookOpen, Download, FolderPlus, Loader2, Pencil, Play, Plus, RotateCcw, Search, Share2, Trash2, Upload, X } from "lucide-react";
 import type { DeckSummary, ImportResult, WordStatus, WordView } from "@/lib/types";
 import { STATUS_META, proficiencyLabel } from "@/lib/game/srs";
@@ -76,9 +76,15 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats }:
     setPage(0);
   }
 
+  const loadSeq = useRef(0);
+
   const load = useCallback(async () => {
+    // 请求序号（Issue #16）：快速切换词库时多次 load() 并发，只有最新一次
+    // 的回填生效；旧请求后返回时直接丢弃，不覆盖新列表。
+    const seq = ++loadSeq.current;
     setLoading(true);
     const res = await getWordsAction({ deckId, q: debouncedQ, status, wrongOnly, limit: PAGE, offset: page * PAGE });
+    if (seq !== loadSeq.current) return;
     setLoading(false);
     if (!res.ok) return toast({ kind: "error", title: res.error });
     setData(res.data);

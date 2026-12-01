@@ -426,26 +426,41 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
         if (!r.alreadyAnswered) {
           setEarned((e) => ({ coins: e.coins + r.reward.coins + r.reward.streakBonus, xp: e.xp + r.reward.xp, correct: e.correct + (r.correct ? 1 : 0), answered: e.answered + 1 }));
         }
-        if (r.correct) speak(r.word.word);
+        if (r.correct || r.retryCorrect) speak(r.word.word);
         if (r.leveledUp) toast({ kind: "success", title: `升级啦！现在是 Lv.${r.player.level}`, description: "去岛屿看看有什么新建筑解锁了" });
       });
     },
     [phase, pending, q, session.id, usedHint, toast],
   );
 
+  /**
+   * 结算锁：finishSessionAction 在一次会话里只发一次。
+   * 「查看成绩」/Enter（经 next）与退出确认框（onConfirm: finish）都能触发结算，
+   * 且结算请求在途时 phase 仍停在 feedback，没有这把锁就会在 1-2 秒窗口内重复结算 (#15)。
+   * 结算失败时释放，允许用户重试；成功后 phase 切到 summary，锁无需再释放。
+   */
+  const finishLockRef = useRef(false);
+  const nextLockRef = useRef(false);
   const finish = useCallback(() => {
+    if (finishLockRef.current) return;
+    finishLockRef.current = true;
     startTransition(async () => {
       const res = await finishSessionAction(session.id);
-      if (!res.ok) return toast({ kind: "error", title: res.error });
+      if (!res.ok) {
+        finishLockRef.current = false;
+        nextLockRef.current = false;
+        return toast({ kind: "error", title: res.error });
+      }
       setSummary(res.data);
       setPhase("summary");
     });
   }, [session.id, toast]);
 
-  const nextLockRef = useRef(false);
   const next = useCallback(() => {
     if (phase !== "feedback" || nextLockRef.current) return;
     nextLockRef.current = true;
+    // 最后一题：结算路径不设 100ms 解锁，nextLock 与 finishLock 一直保持到
+    // finishSession 返回；失败时 finish 里释放两把锁，允许重试 (#15)。
     if (index + 1 >= total) return finish();
     // 进入下一题时显式复位答题态（原先只在 effect 里清空答案，phase 一直停在 feedback）
     setChosen(null);
@@ -464,6 +479,9 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
   // 其他模式答错也保留完整反馈供复习；
   // 主观反馈开启且本题未评价时暂停自动前进，等用户选择（或点「不再提示」）；
   // 错题练习不计统计，也就不应修改复习计划，隐藏主观反馈
+  // 重复提交时 correct 是首次作答的存储值；听写重试拼对另由 retryCorrect 标明。
+  // 展示层把两者合并为“本次作答是否拼对”，避免重试拼对后没有正确反馈。
+  const displayCorrect = result != null && (result.correct || result.retryCorrect === true);
   const showAssess = !assessOff && !practiceOnly && result != null && !result.alreadyAnswered && assessedIndex !== index && phase === "feedback";
   useEffect(() => {
     if (phase !== "feedback" || !result || q?.mode === "dictation") return;
@@ -513,7 +531,7 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
       if (phase === "feedback" && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
         // 纯拼写判错后 Enter 是「再来一遍」，拼对后才是下一题
-        if (q?.mode === "dictation" && result && !result.correct) retryDictation();
+        if (q?.mode === "dictation" && result && !displayCorrect) retryDictation();
         else next();
         return;
       }
@@ -818,13 +836,13 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
           )}
         </div>
       )}
-      {phase === "feedback" && result && ((!result.correct && !result.alreadyAnswered && q.mode !== "dictation") || (q.mode === "dictation" && result.correct)) && (
+      {phase === "feedback" && result && ((!result.correct && !result.alreadyAnswered && q.mode !== "dictation") || (q.mode === "dictation" && displayCorrect)) && (
         <div className="mt-3 animate-fade-up">
-          <Card className={cn("overflow-hidden border-2", result.correct ? "border-leaf-200" : "border-coral-100")}>
-            <div className={cn("flex items-center justify-between px-5 py-3 text-sm font-semibold", result.correct ? "bg-leaf-50 text-leaf-700" : "bg-coral-100/60 text-coral-600")}>
+          <Card className={cn("overflow-hidden border-2", displayCorrect ? "border-leaf-200" : "border-coral-100")}>
+            <div className={cn("flex items-center justify-between px-5 py-3 text-sm font-semibold", displayCorrect ? "bg-leaf-50 text-leaf-700" : "bg-coral-100/60 text-coral-600")}>
               <span className="inline-flex items-center gap-2">
-                {result.correct ? <Check className="h-5 w-5" /> : <X className="h-5 w-5" />}
-                {result.correct ? (result.quality === 1 ? "答对了（稍有犹豫）" : "回答正确！") : "这道题已经作答过"}
+                {displayCorrect ? <Check className="h-5 w-5" /> : <X className="h-5 w-5" />}
+                {displayCorrect ? (result.quality === 1 ? "答对了（稍有犹豫）" : "回答正确！") : "这道题已经作答过"}
               </span>
               {!result.alreadyAnswered && (
                 <span className="inline-flex items-center gap-2">
