@@ -151,9 +151,10 @@ export function WorldMap({ initial }: { initial: MapState }) {
   const [starting, setStarting] = useState(false);
   const [useTea, setUseTea] = useState(false);
   const [expedition, setExpedition] = useState<ExpeditionView | null>(initial.active);
+  const [owned, setOwned] = useState(initial.ownedItems);
   const [pending, startTransition] = useTransition();
 
-  const ownedItems = useMemo(() => new Map(initial.ownedItems.map((i) => [i.key, i.qty])), [initial.ownedItems]);
+  const ownedItems = useMemo(() => new Map(owned.map((i) => [i.key, i.qty])), [owned]);
   const hasTea = ownedItems.has("energy_tea");
   const regionState = state.regions.find((r) => r.region.key === selected);
   const activeQuests = quests.filter((q) => q.unlocked);
@@ -174,6 +175,7 @@ export function WorldMap({ initial }: { initial: MapState }) {
       const res = await claimQuestAction(key);
       if (!res.ok) return toast({ kind: "error", title: res.error });
       setQuests(res.data.quests);
+      setOwned(res.data.ownedItems);
       toast({ kind: "reward", title: `任务奖励 +${res.data.coins} 金币 +${res.data.xp} XP`, description: res.data.item ? "获得道具 ×1" : undefined });
       if (res.data.leveledUp) toast({ kind: "success", title: "升级啦！" });
     });
@@ -186,6 +188,7 @@ export function WorldMap({ initial }: { initial: MapState }) {
       if (res.ok) {
         setState(res.data);
         setQuests(res.data.quests);
+        setOwned(res.data.ownedItems);
       }
     });
   };
