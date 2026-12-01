@@ -433,19 +433,34 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
     [phase, pending, q, session.id, usedHint, toast],
   );
 
+  /**
+   * 结算锁：finishSessionAction 在一次会话里只发一次。
+   * 「查看成绩」/Enter（经 next）与退出确认框（onConfirm: finish）都能触发结算，
+   * 且结算请求在途时 phase 仍停在 feedback，没有这把锁就会在 1-2 秒窗口内重复结算 (#15)。
+   * 结算失败时释放，允许用户重试；成功后 phase 切到 summary，锁无需再释放。
+   */
+  const finishLockRef = useRef(false);
+  const nextLockRef = useRef(false);
   const finish = useCallback(() => {
+    if (finishLockRef.current) return;
+    finishLockRef.current = true;
     startTransition(async () => {
       const res = await finishSessionAction(session.id);
-      if (!res.ok) return toast({ kind: "error", title: res.error });
+      if (!res.ok) {
+        finishLockRef.current = false;
+        nextLockRef.current = false;
+        return toast({ kind: "error", title: res.error });
+      }
       setSummary(res.data);
       setPhase("summary");
     });
   }, [session.id, toast]);
 
-  const nextLockRef = useRef(false);
   const next = useCallback(() => {
     if (phase !== "feedback" || nextLockRef.current) return;
     nextLockRef.current = true;
+    // 最后一题：结算路径不设 100ms 解锁，nextLock 与 finishLock 一直保持到
+    // finishSession 返回；失败时 finish 里释放两把锁，允许重试 (#15)。
     if (index + 1 >= total) return finish();
     // 进入下一题时显式复位答题态（原先只在 effect 里清空答案，phase 一直停在 feedback）
     setChosen(null);
