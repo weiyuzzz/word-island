@@ -15,6 +15,13 @@
       "when": 1795983003519,
       "tag": "0001_legacy_adopt",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796027854547,
+      "tag": "0002_lame_human_fly",
+      "breakpoints": true
     }
   ]
 }

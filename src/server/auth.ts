@@ -24,7 +24,7 @@ import { INITIAL_CABIN_SLOT } from "@/lib/game/buildings";
 import { levelFromXp } from "@/lib/game/economy";
 import { normalizeWord } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
-import { createSession, hashPassword, requireAdmin, verifyPassword } from "./session";
+import { createSession, hashPassword, requireAdminGate, verifyPassword } from "./session";
 import { ensureSeeded } from "./player";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>;
@@ -136,7 +136,8 @@ export interface AdminUserRow {
 }
 
 export async function listUsersForAdmin(): Promise<AdminUserRow[]> {
-  await requireAdmin();
+  // 管理操作前置门禁（Issue #10）：requireAdmin + 服务端二次验证标志
+  await requireAdminGate();
   const rows = await db
     .select({
       id: users.id,
@@ -167,13 +168,13 @@ export async function listUsersForAdmin(): Promise<AdminUserRow[]> {
 }
 
 export async function adminCreateUser(username: string, password: string): Promise<void> {
-  await requireAdmin();
+  await requireAdminGate();
   const user = await createUserAccount(username, password);
   if (user.role === "admin") throw new Error("管理员账号已存在，新注册的账号将不是管理员");
 }
 
 export async function adminResetPassword(userId: number, newPassword: string): Promise<void> {
-  await requireAdmin();
+  await requireAdminGate();
   if (newPassword.length < 6) throw new Error("密码至少 6 位");
   await db.update(users).set({ passwordHash: hashPassword(newPassword) }).where(eq(users.id, userId));
   // 重置密码后让该用户的所有会话失效
@@ -181,7 +182,7 @@ export async function adminResetPassword(userId: number, newPassword: string): P
 }
 
 export async function adminDeleteUser(userId: number): Promise<void> {
-  const admin = await requireAdmin();
+  const admin = await requireAdminGate();
   if (admin.id === userId) throw new Error("不能删除自己的账号");
   const [target] = await db.select().from(users).where(eq(users.id, userId));
   if (!target) throw new Error("用户不存在");

@@ -28,7 +28,7 @@ async function assertMigrated() {
   );
   expect(tables.rows[0].n).toBe(24);
   const migs = await db.execute(sql`select count(*)::int as n from drizzle.__drizzle_migrations`);
-  expect(migs.rows[0].n).toBe(2);
+  expect(migs.rows[0].n).toBe(3);
 }
 
 describe("并发迁移守卫（Issue #1 评审回归）", () => {
@@ -36,13 +36,13 @@ describe("并发迁移守卫（Issue #1 评审回归）", () => {
     await pool.end();
   });
 
-  it("两个并发 runMigrations() 都成功，24 张表 + 2 条迁移记录", async () => {
+  it("两个并发 runMigrations() 都成功，24 张表 + 3 条迁移记录", async () => {
     await emptyDb();
     await Promise.all([runMigrations(), runMigrations()]);
     await assertMigrated();
   });
 
-  it("两个并发 ensureSeeded() 都成功，24 张表 + 2 条迁移记录", async () => {
+  it("两个并发 ensureSeeded() 都成功，24 张表 + 3 条迁移记录", async () => {
     await emptyDb();
     await Promise.all([ensureSeeded(), ensureSeeded()]);
     await assertMigrated();

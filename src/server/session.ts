@@ -5,9 +5,14 @@ import { sessions, users } from "@/db/schema";
 import { and, eq, gt } from "drizzle-orm";
 
 export const SESSION_COOKIE = "wi_session";
-export const ADMIN_GATE_COOKIE = "wi_admin_gate";
+/** 历史遗留 cookie 名：旧版 gate 直接把该 cookie 设为会话 token（Issue #10），
+ *  客户端可自行伪造。验证已改为服务端标志，该 cookie 不再写入、不再读取，
+ *  仅在登出时清理老客户端残留。 */
+export const LEGACY_ADMIN_GATE_COOKIE = "wi_admin_gate";
 const SESSION_DAYS = 30;
-const ADMIN_GATE_SECONDS = 12 * 3600;
+/** 管理员二次验证有效期（Issue #10）：密码二次确认后 30 分钟内有效，过期重验 */
+export const ADMIN_GATE_MINUTES = 30;
+const ADMIN_GATE_TTL_MS = ADMIN_GATE_MINUTES * 60 * 1000;
 
 // ---------- 密码 ----------
 
@@ -51,13 +56,25 @@ export async function destroySession(): Promise<void> {
   const token = jar.get(SESSION_COOKIE)?.value;
   if (token) await db.delete(sessions).where(eq(sessions.token, token));
   jar.delete(SESSION_COOKIE);
-  jar.delete(ADMIN_GATE_COOKIE);
+  // 会话行已删，服务端二次验证标志随之失效；顺带清理老客户端的遗留 gate cookie
+  jar.delete(LEGACY_ADMIN_GATE_COOKIE);
+}
+
+/** 当前会话 token：测试环境没有 HTTP 请求上下文时可用 __setSessionTokenForTest 注入 */
+async function currentSessionToken(): Promise<string | null> {
+  if (testSessionToken != null) return testSessionToken;
+  try {
+    const jar = await cookies();
+    return jar.get(SESSION_COOKIE)?.value ?? null;
+  } catch {
+    // 无请求上下文（如测试环境）时视为无会话
+    return null;
+  }
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {
   try {
-    const jar = await cookies();
-    const token = jar.get(SESSION_COOKIE)?.value;
+    const token = await currentSessionToken();
     if (!token) return null;
     const [row] = await db
       .select({ id: users.id, username: users.username, role: users.role })
@@ -75,10 +92,16 @@ export async function getSessionUser(): Promise<SessionUser | null> {
 // ---------- 当前用户 ----------
 
 let testUserId: number | null | undefined;
+let testSessionToken: string | null | undefined;
 
 /** 仅供测试：没有 HTTP 请求上下文时固定当前用户 */
 export function __setUserForTest(userId: number | null): void {
   testUserId = userId;
+}
+
+/** 仅供测试：没有 HTTP 请求上下文时固定当前会话 token（与真实会话行对应） */
+export function __setSessionTokenForTest(token: string | null): void {
+  testSessionToken = token;
 }
 
 /** 服务端模块统一从这里取当前用户；未登录抛错（页面组件上层先做重定向） */
@@ -95,14 +118,76 @@ export async function requireAdmin(): Promise<SessionUser> {
   return user;
 }
 
-/** 后台独立验证：普通会话 + 管理员身份 + 后台登录时写入的校验 cookie 三者齐全才放行 */
-export async function isAdminGateVerified(): Promise<boolean> {
-  const user = await getSessionUser();
-  if (!user || user.role !== "admin") return false;
-  const jar = await cookies();
-  const token = jar.get(SESSION_COOKIE)?.value;
-  const gate = jar.get(ADMIN_GATE_COOKIE)?.value;
-  return !!token && gate === token;
+// ---------- 管理员二次验证（Issue #10） ----------
+//
+// 旧版 gate 形同虚设：`wi_admin_gate` cookie 与会话 token 设为同一值，两者
+// 都是客户端 Cookie，拿到 admin 会话 token 即可自行伪造 gate 通过。
+// 新版：验证状态只存在服务端 —— 会话行的 `admin_verified_until` 字段，
+// 由管理员密码二次确认后写入，有效期 30 分钟。客户端 cookie 里只有随机
+// 会话 token，验证标志本身不在客户端出现，因此无法伪造；登出删除会话行
+// 即失效，过期后需重新输入密码验证。
+// 管理操作仍以 requireAdmin（查 DB 的 role 字段）为准，二次验证只做前置门禁。
+
+/** 纯服务端校验：该会话是否属于管理员且二次验证标志仍在有效期内 */
+export async function isSessionAdminGateVerified(token: string): Promise<boolean> {
+  const [row] = await db
+    .select({ role: users.role, verifiedUntil: sessions.adminVerifiedUntil })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(and(eq(sessions.token, token), gt(sessions.expiresAt, new Date())))
+    .limit(1);
+  if (!row || row.role !== "admin" || !row.verifiedUntil) return false;
+  return row.verifiedUntil.getTime() > Date.now();
 }
 
-export const ADMIN_GATE_MAX_AGE = ADMIN_GATE_SECONDS;
+/** 当前会话（cookie / 测试注入的 token）是否通过二次验证 */
+export async function isAdminGateVerified(): Promise<boolean> {
+  const token = await currentSessionToken();
+  if (!token) return false;
+  return isSessionAdminGateVerified(token);
+}
+
+/**
+ * 把当前会话标记为已通过二次验证（有效期 ADMIN_GATE_MINUTES 分钟）。
+ * 调用方必须先完成管理员密码校验（登录或二次确认）；只给管理员会话打标，
+ * 非管理员会话直接抛错。
+ */
+export async function markSessionAdminVerified(token: string): Promise<void> {
+  const [row] = await db
+    .select({ role: users.role })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(and(eq(sessions.token, token), gt(sessions.expiresAt, new Date())))
+    .limit(1);
+  if (!row || row.role !== "admin") throw new Error("需要管理员权限");
+  await db
+    .update(sessions)
+    .set({ adminVerifiedUntil: new Date(Date.now() + ADMIN_GATE_TTL_MS) })
+    .where(eq(sessions.token, token));
+}
+
+/** 仅供测试：直接改写某会话的二次验证有效期（用于验证过期逻辑） */
+export async function __setAdminVerifiedUntilForTest(token: string, until: Date | null): Promise<void> {
+  await db.update(sessions).set({ adminVerifiedUntil: until }).where(eq(sessions.token, token));
+}
+
+/**
+ * 管理员密码二次确认：校验当前登录管理员本人的密码，通过后把当前会话
+ * 标记为已验证（30 分钟有效）。密码错误不透露账号是否存在，只报密码不对。
+ */
+export async function confirmAdminPassword(password: string): Promise<SessionUser> {
+  const admin = await requireAdmin();
+  const [row] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, admin.id)).limit(1);
+  if (!row || !verifyPassword(password, row.passwordHash)) throw new Error("密码不正确，请重新输入");
+  const token = await currentSessionToken();
+  if (!token) throw new Error("登录状态异常，请重试");
+  await markSessionAdminVerified(token);
+  return admin;
+}
+
+/** 管理操作前置门禁：requireAdmin + 二次验证标志，二者缺一不可 */
+export async function requireAdminGate(): Promise<SessionUser> {
+  const admin = await requireAdmin();
+  if (!(await isAdminGateVerified())) throw new Error("需要二次验证，请重新输入管理员密码");
+  return admin;
+}
