@@ -44,7 +44,7 @@ export function AdminPanel({
 
   const resetPassword = (userId: number, username: string) => {
     const password = (pwd[userId] ?? "").trim();
-    if (password.length < 6) return toast({ kind: "error", title: "新密码至少 6 位" });
+    if (password.length < 8) return toast({ kind: "error", title: "新密码至少 8 位" });
     startTransition(async () => {
       const res = await adminResetPasswordAction(userId, password);
       if (!res.ok) return toast({ kind: "error", title: res.error });
@@ -93,11 +93,11 @@ export function AdminPanel({
           <input
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="初始密码（至少 6 位）"
+            placeholder="初始密码（至少 8 位）"
             autoComplete="new-password"
             className="h-11 flex-1 rounded-2xl border border-slate-200 px-3 text-sm outline-none focus:border-ocean-400"
           />
-          <Button icon={<UserPlus className="h-4 w-4" />} loading={pending} disabled={!newName.trim() || newPassword.length < 6} onClick={createUser}>
+          <Button icon={<UserPlus className="h-4 w-4" />} loading={pending} disabled={!newName.trim() || newPassword.length < 8} onClick={createUser}>
             创建
           </Button>
         </div>
