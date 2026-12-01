@@ -1,11 +1,15 @@
 import { db } from "@/db";
 import {
   achievements,
+  articleDeliveries,
+  articleHighlights,
+  articleNotes,
   buildings,
   dailyStats,
   decks,
   explorations,
   inventory,
+  islandRaids,
   players,
   playerQuests,
   purchases,
@@ -46,6 +50,10 @@ const USER_OWNED_TABLES = [
   inventory,
   purchases,
   regionProgress,
+  articleDeliveries,
+  articleHighlights,
+  articleNotes,
+  islandRaids,
 ] as const;
 
 function validateCredentials(username: string, password: string) {
