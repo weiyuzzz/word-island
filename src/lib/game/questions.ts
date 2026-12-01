@@ -104,17 +104,28 @@ export function buildChallenge(
       return { ...base, mode: "listen", options: shuffle([word.meaning, ...meanings], rng), correct: word.meaning };
     }
     case "synonym": {
-      const target = pickRandom(rel?.synonyms ?? [], 1, rng)[0] ?? word.meaning;
-      const allSynonyms = Object.values(relationsFor(word.word) ?? {}).flat();
+      const synonyms = rel?.synonyms ?? [];
+      const target = pickRandom(synonyms, 1, rng)[0];
+      if (!target) return { ...base, mode: "spelling", prompt: blank?.blanked ?? null, correct: word.word };
+      // 排除集 = 本词全部同义词 + 全部反义词 + 本词本身，按 normalizeWord 比较。
+      // 只排除 target 不够：本词的其余同义词同样是正确答案（与 #62 同类缺陷）。
+      const excluded = new Set(
+        [...synonyms, ...(rel?.antonyms ?? []), word.word].map((s) => normalizeWord(s)),
+      );
       const poolSynonyms = others.flatMap((o) => relationsFor(o.word)?.synonyms ?? []);
-      const distractors = uniqueDistractors([...poolSynonyms, ...allSynonyms], 3, (s) => s === target, rng);
+      const distractors = uniqueDistractors(poolSynonyms, 3, (s) => excluded.has(normalizeWord(s)), rng);
+      if (distractors.length < 3) return { ...base, mode: "spelling", prompt: blank?.blanked ?? null, correct: word.word };
       return { ...base, mode: "synonym", options: shuffle([target, ...distractors], rng), correct: target };
     }
     case "antonym": {
-      const list = rel?.antonyms ?? [];
-      const target = pickRandom(list, 1, rng)[0] ?? word.meaning;
+      const antonyms = rel?.antonyms ?? [];
+      const target = pickRandom(antonyms, 1, rng)[0];
+      if (!target) return { ...base, mode: "spelling", prompt: blank?.blanked ?? null, correct: word.word };
+      // 排除集 = 本词全部反义词 + 本词本身，按 normalizeWord 比较（#62 要求）。
+      const excluded = new Set([...antonyms, word.word].map((s) => normalizeWord(s)));
       const poolAntonyms = others.flatMap((o) => relationsFor(o.word)?.antonyms ?? []);
-      const distractors = uniqueDistractors(poolAntonyms, 3, (s) => s === target, rng);
+      const distractors = uniqueDistractors(poolAntonyms, 3, (s) => excluded.has(normalizeWord(s)), rng);
+      if (distractors.length < 3) return { ...base, mode: "spelling", prompt: blank?.blanked ?? null, correct: word.word };
       return { ...base, mode: "antonym", options: shuffle([target, ...distractors], rng), correct: target };
     }
     case "sentence": {
