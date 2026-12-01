@@ -237,4 +237,40 @@ Serendipity,,n.,重复,,,
     expect(wd.questions).toHaveLength(2);
     expect(wd.questions.every((q) => q.mode === "dictation")).toBe(true);
   });
+
+  it("双用户：重复提交返回当前用户档案，correct 返回存储值并用 retryCorrect 标注重试拼对", async () => {
+    // B 先注册（玩家 id 更小），A 后注册；由 A 作答并重复提交
+    const userB = await createUserAccount("userb", "test123456");
+    const userA = await createUserAccount("usera", "test123456");
+
+    // 把三人的 coins 设成可区分的值：修复前 bug 用 orderBy(id).limit(1) 会返回
+    // 全库 id 最小的玩家（tester），而不是当前用户 A
+    await db.update(players).set({ coins: 3003 }).where(eq(players.userId, testerId));
+    await db.update(players).set({ coins: 2002 }).where(eq(players.userId, userB.id));
+    await db.update(players).set({ coins: 1001 }).where(eq(players.userId, userA.id));
+
+    __setUserForTest(userA.id);
+    const session = await createSession({ deckId: null, kind: "dictation", size: 5 });
+    const [stored] = await db.select().from(studySessions).where(eq(studySessions.id, session.id));
+    const correctSpelling = stored.questions[0].correct;
+
+    // 首次答错：不发奖，存储的 wasCorrect 为 false
+    const first = await submitAnswer({ sessionId: session.id, index: 0, answer: "zzz-nope", responseMs: 1000, usedHint: false });
+    expect(first.correct).toBe(false);
+    expect(first.alreadyAnswered).toBe(false);
+    expect(first.player.coins).toBe(1001);
+
+    // 重复提交且本次拼对：不发奖；correct 仍为首次存储值 false，retryCorrect 为 true；
+    // player 必须是 A（1001），不是 B（2002）也不是 id 最小的 tester（3003）
+    const dup = await submitAnswer({ sessionId: session.id, index: 0, answer: correctSpelling, responseMs: 1000, usedHint: false });
+    expect(dup.alreadyAnswered).toBe(true);
+    expect(dup.reward.coins).toBe(0);
+    expect(dup.correct).toBe(false);
+    expect(dup.retryCorrect).toBe(true);
+    expect(dup.player.coins).toBe(1001);
+    expect(dup.player.coins).not.toBe(2002);
+    expect(dup.player.coins).not.toBe(3003);
+
+    __setUserForTest(testerId);
+  });
 });
