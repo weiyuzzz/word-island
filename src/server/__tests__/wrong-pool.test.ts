@@ -226,9 +226,10 @@ describe("Issue #61：错词池口径（自评遗忘 / 保卫战 / 拼写锁定�
     const first = await submitAnswer({ sessionId: session.id, index: 0, answer: "zzz-nope", responseMs: 5000, usedHint: false });
     expect(first.correct).toBe(false);
     expect(await wrongCountOf(fresh.id)).toBe(1);
-    // 再拼对：返回 correct=true（复查），但首次错误记录保留
+    // 再拼对：#6 口径——重复提交 correct 返回首次存储值 false，重试拼对另由 retryCorrect 标明；首次错误记录保留
     const second = await submitAnswer({ sessionId: session.id, index: 0, answer: fresh.word, responseMs: 2000, usedHint: false });
-    expect(second.correct).toBe(true);
+    expect(second.correct).toBe(false);
+    expect(second.retryCorrect).toBe(true);
     expect(second.alreadyAnswered).toBe(true);
     const [stored] = await db.select().from(studySessions).where(eq(studySessions.id, session.id));
     expect(stored.questions[0].wasCorrect).toBe(false);
