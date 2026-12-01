@@ -225,6 +225,20 @@ export function initialWeightState(): WeightState {
 }
 
 /**
+ * 权重模型错误侧（Issue #60 错误分支，不含间隔/攻克副作用）：
+ * - 首次出错 w=1.0；此后每次出错 w×1.5，上限 3.0；s、k 清零。
+ * - 只返回 weight / spellStreak / reviewStreak：wrongCount、intervalMinutes、
+ *   nextReviewAt 与 conquered 由调用方自行决定。#61 的自评遗忘与保卫战入池
+ *   只做权重维护，不加 SRS lapse 效果——熟练度/间隔/streak/lapses 与
+ *   conquered 一律不动；已攻克词也照此 ×1.5、s/k 清零，conquered 保持不变。
+ * applyWeightReview 的非攻克错误分支复用本函数，保证两处口径一致。
+ */
+export function applyWeightError(prev: Pick<WeightState, "weight" | "wrongCount">): { weight: number; spellStreak: 0; reviewStreak: 0 } {
+  const weight = prev.wrongCount === 0 ? 1 : Math.min(WEIGHT_MAX, prev.weight * WEIGHT_ERROR_FACTOR);
+  return { weight, spellStreak: 0, reviewStreak: 0 };
+}
+
+/**
  * 按权重模型推进一次作答后的错词状态。只改权重模型字段（weight / s / k /
  * conquered / wrongCount / intervalMinutes / nextReviewAt），不碰熟练度与状态，
  * 调用方（study.ts）负责与 applyReview 的结果合并。
@@ -246,11 +260,10 @@ export function applyWeightReview(prev: WeightState, mode: QuizMode, correct: bo
       };
     }
     // 首次出错 w=1.0；此后每次出错 w×1.5，上限 3.0；s、k 清零，间隔回 1 天
-    const weight = prev.wrongCount === 0 ? 1 : Math.min(WEIGHT_MAX, prev.weight * WEIGHT_ERROR_FACTOR);
+    // （权重部分复用 applyWeightError，与 #61 自评/保卫战入池同口径）
+    const wErr = applyWeightError(prev);
     return {
-      weight,
-      spellStreak: 0,
-      reviewStreak: 0,
+      ...wErr,
       conquered: false,
       wrongCount: prev.wrongCount + 1,
       intervalMinutes: DAY_MINUTES,
