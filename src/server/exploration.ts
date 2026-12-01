@@ -18,7 +18,7 @@ import { MONSTERS, NPCS, REGIONS, getRegion, type RegionDef } from "@/data/world
 import { answerReward, levelFromXp } from "@/lib/game/economy";
 import type { EventKind, EventPayload, EventResult, ClientEventView, ExpeditionSummary, ExpeditionView, MapState, QuestView, RunReportWord, RegionState } from "@/lib/game/model";
 import { ATTACK, availableModes, buildChallenge, isCorrectAnswer, type WordLike } from "@/lib/game/questions";
-import { applyReview, gradeAnswer, initialProgress, type ProgressState } from "@/lib/game/srs";
+import { applyReview, applyWeightReview, gradeAnswer, initialProgress, initialWeightState, type ProgressState, type WeightState } from "@/lib/game/srs";
 import type { ClientQuestion, QuizMode, WordDetail, WordStatus } from "@/lib/types";
 import { pickRandom, shuffle } from "@/lib/utils";
 import { getPlayer, lockPlayer, snapshot, type DbExecutor, type PlayerRow, type Tx } from "./player";
@@ -68,6 +68,20 @@ function toState(p: ProgressRow | undefined): ProgressState {
     intervalMinutes: p.intervalMinutes,
     nextReviewAt: p.nextReviewAt,
     lastReviewedAt: p.lastReviewedAt,
+  };
+}
+
+/** 错词权重与攻克模型状态（Issue #60），与基础 SRS 状态分开存放；与 study.ts 同款接线 */
+function toWeight(p: ProgressRow | undefined): WeightState {
+  if (!p) return initialWeightState();
+  return {
+    weight: p.weight,
+    spellStreak: p.spellStreak,
+    reviewStreak: p.reviewStreak,
+    conquered: p.conquered,
+    wrongCount: p.wrongCount,
+    intervalMinutes: p.intervalMinutes,
+    nextReviewAt: p.nextReviewAt,
   };
 }
 
@@ -124,12 +138,12 @@ function pickMode(region: RegionDef, word: WordLike, prefer: QuizMode[] = []): Q
   return choices[Math.floor(Math.random() * choices.length)];
 }
 
-async function loadPool(region: RegionDef, userId: number): Promise<WordRow[]> {
+async function loadPool(region: RegionDef, userId: number, executor: DbExecutor = db): Promise<WordRow[]> {
   // 探索词池取当前账号的全部词库（含自定义词库），再按区域难度区间过滤。
   // 旧逻辑只匹配区域写死的 slug，自定义词库用户会取不到任何词。
-  const deckIds = (await db.select({ id: decks.id }).from(decks).where(eq(decks.userId, userId))).map((d) => d.id);
+  const deckIds = (await executor.select({ id: decks.id }).from(decks).where(eq(decks.userId, userId))).map((d) => d.id);
   if (deckIds.length === 0) return [];
-  return db
+  return executor
     .select()
     .from(words)
     .where(and(eq(words.userId, userId), inArray(words.deckId, deckIds), gte(words.difficulty, region.difficulty[0]), lte(words.difficulty, region.difficulty[1])))
@@ -221,11 +235,11 @@ function buildEvent(kind: EventKind, region: RegionDef, wordsForEvent: WordRow[]
   }
 }
 
-async function generateEvents(region: RegionDef, userId: number, kit: boolean, effects: PlayerEffects): Promise<EventPayload[]> {
-  const pool = await loadPool(region, userId);
+async function generateEvents(region: RegionDef, userId: number, kit: boolean, effects: PlayerEffects, executor: DbExecutor = db): Promise<EventPayload[]> {
+  const pool = await loadPool(region, userId, executor);
   if (pool.length < 4) throw new Error("该区域的词库单词不足，先去导入或学习更多单词吧");
 
-  const progressRows = await db.select().from(wordProgress).where(eq(wordProgress.userId, userId));
+  const progressRows = await executor.select().from(wordProgress).where(eq(wordProgress.userId, userId));
   const statuses = new Map<number, WordStatus>(progressRows.map((p) => [p.wordId, p.status as WordStatus]));
   const learned = pool.filter((w) => statuses.has(w.id) && statuses.get(w.id) !== "new");
   const fresh = pool.filter((w) => !statuses.has(w.id) || statuses.get(w.id) === "new");
@@ -379,37 +393,46 @@ export async function startExploration(regionKey: string, useTea = false): Promi
   const state = await getMapState();
   const regionState = state.regions.find((r) => r.region.key === regionKey);
   if (!regionState?.unlocked) throw new Error(regionState?.unlockText || "该区域尚未解锁");
-  const [active] = await db.select({ id: explorations.id }).from(explorations).where(and(eq(explorations.userId, uid), eq(explorations.status, "active")));
-  if (active) throw new Error("还有一场探索正在进行，请先完成或撤退");
 
-  let maxHearts = 3;
-  if (useTea) {
-    const updated = await db
-      .update(inventory)
-      .set({ qty: sql`${inventory.qty} - 1` })
-      .where(and(eq(inventory.userId, uid), eq(inventory.itemKey, "energy_tea"), sql`${inventory.qty} > 0`))
-      .returning({ id: inventory.id });
-    if (updated.length === 0) throw new Error("还没有能量茶，可在商店购买");
-    maxHearts = 4;
-  }
+  // #6：扣茶、生成事件、插远征与事件必须在同一事务内。生成失败（词池 <4、
+  // loadPool/buildChallenge/insert 任一失败）时事务回滚，茶不扣、无远征产生。
+  // 注意：仅事务化不能阻止两次并发开始都通过 active 检查（无唯一约束，
+  // 见 #24）；并发去重依赖 #24 的唯一约束。
+  const runId = await db.transaction(async (tx) => {
+    const [active] = await tx.select({ id: explorations.id }).from(explorations).where(and(eq(explorations.userId, uid), eq(explorations.status, "active")));
+    if (active) throw new Error("还有一场探索正在进行，请先完成或撤退");
 
-  const effects = await getEffects();
-  const payloads = await generateEvents(region, uid, effects.kit, effects);
+    let maxHearts = 3;
+    if (useTea) {
+      const updated = await tx
+        .update(inventory)
+        .set({ qty: sql`${inventory.qty} - 1` })
+        .where(and(eq(inventory.userId, uid), eq(inventory.itemKey, "energy_tea"), sql`${inventory.qty} > 0`))
+        .returning({ id: inventory.id });
+      if (updated.length === 0) throw new Error("还没有能量茶，可在商店购买");
+      maxHearts = 4;
+    }
 
-  const [run] = await db
-    .insert(explorations)
-    .values({ userId: uid, regionKey, totalEvents: payloads.length, hearts: maxHearts, maxHearts })
-    .returning();
+    const effects = await getEffects(tx);
+    const payloads = await generateEvents(region, uid, effects.kit, effects, tx);
 
-  const rows = payloads.map((payload, i) => ({
-    explorationId: run.id,
-    eventKey: `${regionKey}-${run.id}-${i}-${Math.random().toString(36).slice(2, 8)}`,
-    kind: i === payloads.length - 1 && payload.monster ? "boss" : inferKind(payload, i, payloads.length),
-    position: i,
-    payload,
-  }));
-  await db.insert(explorationEvents).values(rows);
+    const [run] = await tx
+      .insert(explorations)
+      .values({ userId: uid, regionKey, totalEvents: payloads.length, hearts: maxHearts, maxHearts })
+      .returning();
 
+    const rows = payloads.map((payload, i) => ({
+      explorationId: run.id,
+      eventKey: `${regionKey}-${run.id}-${i}-${Math.random().toString(36).slice(2, 8)}`,
+      kind: i === payloads.length - 1 && payload.monster ? "boss" : inferKind(payload, i, payloads.length),
+      position: i,
+      payload,
+    }));
+    await tx.insert(explorationEvents).values(rows);
+    return run.id;
+  });
+
+  const [run] = await db.select().from(explorations).where(eq(explorations.id, runId));
   const events = await db.select().from(explorationEvents).where(eq(explorationEvents.explorationId, run.id));
   const wordMap = await loadWordMap(events);
   const fresh = await getPlayer(db, uid);
@@ -466,7 +489,14 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
     const responseMs = Math.max(0, Math.min(10 * 60_000, Math.round(input.responseMs || 0)));
     const quality = gradeAnswer(correct, q.mode, responseMs, false);
     const now = new Date();
-    const next = applyReview(prev, q.mode, quality, now);
+    const srsNext = applyReview(prev, q.mode, quality, now);
+    // 高频错词权重与攻克模型（Issue #60 MF-1）：探索作答与学习会话同样推进权重模型；
+    // 错词池内的词（答错过，或本次答错）按攻克阶梯排期，取代基础 SRS 的间隔
+    const weightNext = applyWeightReview(toWeight(existing), q.mode, correct, now);
+    const inWrongPool = prev.wrongCount > 0 || !correct;
+    const next: ProgressState = inWrongPool
+      ? { ...srsNext, intervalMinutes: weightNext.intervalMinutes, nextReviewAt: weightNext.nextReviewAt }
+      : srsNext;
 
     await tx
       .insert(wordProgress)
@@ -480,6 +510,10 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
         wrongCount: next.wrongCount,
         lapses: next.lapses,
         intervalMinutes: next.intervalMinutes,
+        weight: weightNext.weight,
+        spellStreak: weightNext.spellStreak,
+        reviewStreak: weightNext.reviewStreak,
+        conquered: weightNext.conquered,
         lastReviewedAt: now,
         nextReviewAt: next.nextReviewAt,
         firstLearnedAt: now,
@@ -495,6 +529,10 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
           wrongCount: next.wrongCount,
           lapses: next.lapses,
           intervalMinutes: next.intervalMinutes,
+          weight: weightNext.weight,
+          spellStreak: weightNext.spellStreak,
+          reviewStreak: weightNext.reviewStreak,
+          conquered: weightNext.conquered,
           lastReviewedAt: now,
           nextReviewAt: next.nextReviewAt,
           firstLearnedAt: sql`coalesce(${wordProgress.firstLearnedAt}, ${now.toISOString()}::timestamptz)`,

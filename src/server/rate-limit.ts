@@ -37,6 +37,24 @@ export const TTS_USER_LIMIT_PER_MINUTE = 120;
 /** TTS：每出口 IP 每分钟上限（多用户共用 NAT 时的兜底防刷）。 */
 export const TTS_IP_LIMIT_PER_MINUTE = 300;
 
+/**
+ * 登录限流（#9）：连续失败 N 次后锁定一段时间，成功登录后计数清零。
+ *
+ * - 同一用户名连续失败 LOGIN_MAX_FAILED_ATTEMPTS 次后锁定：窗口内再登录
+ *   直接抛限流错误，不查库、不跑 scrypt（锁定期间的试探也不延长锁定，
+ *   锁定时长固定为窗口长度）。
+ * - 同一出口 IP 连续失败 LOGIN_IP_MAX_FAILED_ATTEMPTS 次后同样锁定：
+ *   防止用同一 IP 对多个用户名轮流试密码（撞库/喷洒）；IP 阈值高于
+ *   用户阈值，避免 NAT 后多用户共用 IP 时被一人连累。
+ * - 只有拿到真实 IP 时才记 IP 维度（拿不到时只按用户名限流），避免
+ *   所有无头请求共用 "unknown" 键互相连累。
+ * - 锁定 15 分钟是产品默认值，调整只改这里，不动调用方。
+ */
+export const LOGIN_MAX_FAILED_ATTEMPTS = 5;
+export const LOGIN_IP_MAX_FAILED_ATTEMPTS = 20;
+export const LOGIN_LOCKOUT_WINDOW_MS = 15 * 60_000;
+export const LOGIN_RATE_LIMIT_MESSAGE = "登录失败次数过多，请 15 分钟后再试";
+
 export const AI_QUOTA_EXCEEDED_MESSAGE = "今日 AI 解析次数已用完，请明天再试";
 export const TTS_RATE_LIMIT_MESSAGE = "请求过于频繁，请稍后再试";
 
@@ -52,6 +70,8 @@ export interface WindowLimiter {
   tryConsume(key: string, nowMs?: number): boolean;
   /** 距窗口内最早一次记录过期还剩多少毫秒（用于 Retry-After）。 */
   retryAfterMs(key: string, nowMs?: number): number;
+  /** 清空单个键的全部记录（成功登录后清零该账号的失败计数）。 */
+  resetKey(key: string): void;
   reset(): void;
 }
 
@@ -79,6 +99,9 @@ export function createSlidingWindowLimiter(limit: number, windowMs: number): Win
       const list = prune(key, nowMs);
       if (list.length === 0) return 0;
       return Math.max(0, list[0]! + windowMs - nowMs);
+    },
+    resetKey(key) {
+      hits.delete(key);
     },
     reset() {
       hits.clear();
@@ -129,12 +152,17 @@ export function createDailyQuota(limit: number): DailyQuota {
 export const aiDailyQuota = createDailyQuota(AI_DAILY_LIMIT);
 export const ttsUserLimiter = createSlidingWindowLimiter(TTS_USER_LIMIT_PER_MINUTE, 60_000);
 export const ttsIpLimiter = createSlidingWindowLimiter(TTS_IP_LIMIT_PER_MINUTE, 60_000);
+/** 登录失败计数：按用户名（5 次 / 15 分钟）与按 IP（20 次 / 15 分钟）各一个。 */
+export const loginUserFailureLimiter = createSlidingWindowLimiter(LOGIN_MAX_FAILED_ATTEMPTS, LOGIN_LOCKOUT_WINDOW_MS);
+export const loginIpFailureLimiter = createSlidingWindowLimiter(LOGIN_IP_MAX_FAILED_ATTEMPTS, LOGIN_LOCKOUT_WINDOW_MS);
 
-/** 仅供测试：清空三个单例的计数。 */
+/** 仅供测试：清空全部单例的计数（含登录失败计数）。 */
 export function resetRateLimitsForTest(): void {
   aiDailyQuota.reset();
   ttsUserLimiter.reset();
   ttsIpLimiter.reset();
+  loginUserFailureLimiter.reset();
+  loginIpFailureLimiter.reset();
 }
 
 /** 距下一个 UTC 午夜还剩多少毫秒（每日配额的真实重置点）。 */
@@ -186,6 +214,39 @@ export function checkTtsRateLimit(userId: number, ip: string, nowMs = Date.now()
 export function checkTtsAccess(userId: number | null, ip: string, nowMs = Date.now()): void {
   if (userId == null) throw new UnauthorizedError();
   checkTtsRateLimit(userId, ip, nowMs);
+}
+
+/**
+ * 登录限流（#9）：只查不限流、不扣减。用户名与 IP 任一维度触顶即抛
+ * RateLimitError（429，Retry-After 为距解锁的秒数）。调用点唯一：
+ * src/server/auth.ts 的 loginUser（校验密码之前），锁定期间不查库、
+ * 不跑 scrypt，高频试探也不会拖慢主线程。注意：不存在的用户名的
+ * 失败同样计数、同样锁定，错误文案与存在用户完全一致，不泄露用户
+ * 是否存在（见 PR 正文的用户枚举评估）。
+ */
+export function checkLoginRateLimit(username: string, ip?: string, nowMs = Date.now()): void {
+  const userKey = `login:user:${username.trim()}`;
+  if (!loginUserFailureLimiter.allowed(userKey, nowMs)) {
+    throw new RateLimitError(LOGIN_RATE_LIMIT_MESSAGE, loginUserFailureLimiter.retryAfterMs(userKey, nowMs));
+  }
+  if (ip && ip !== "unknown") {
+    const ipKey = `login:ip:${ip}`;
+    if (!loginIpFailureLimiter.allowed(ipKey, nowMs)) {
+      throw new RateLimitError(LOGIN_RATE_LIMIT_MESSAGE, loginIpFailureLimiter.retryAfterMs(ipKey, nowMs));
+    }
+  }
+}
+
+/** 登录失败记一次：用户名维度必记；有真实 IP 时 IP 维度也记一次。 */
+export function recordLoginFailure(username: string, ip?: string, nowMs = Date.now()): void {
+  loginUserFailureLimiter.tryConsume(`login:user:${username.trim()}`, nowMs);
+  if (ip && ip !== "unknown") loginIpFailureLimiter.tryConsume(`login:ip:${ip}`, nowMs);
+}
+
+/** 登录成功后清零：该用户名与该 IP 的失败计数都清掉（下次失败从 0 重新计）。 */
+export function resetLoginFailures(username: string, ip?: string): void {
+  loginUserFailureLimiter.resetKey(`login:user:${username.trim()}`);
+  if (ip && ip !== "unknown") loginIpFailureLimiter.resetKey(`login:ip:${ip}`);
 }
 
 /** 从请求头取客户端 IP：取 x-forwarded-for 第一项，缺失时回退 x-real-ip。 */
