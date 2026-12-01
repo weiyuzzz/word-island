@@ -558,7 +558,8 @@ function stageForInterval(intervalMinutes: number): number {
  * 用户自评调整复习计划（在原有 SRS 结果之上的增量修正）：
  * - familiar 熟悉：熟练度 +15、间隔上移一档（可能提前进入掌握）
  * - ok 一般：维持原有计划不变
- * - forgotten 遗忘：视为一次 lapse——熟练度 -30、间隔回到 10 分钟、状态下调
+ * - forgotten 遗忘：视为一次 lapse——熟练度 -30、间隔回到 10 分钟、状态下调；
+ *   同时按 #37 裁决进入错词池（wrongCount+1），与学习会话的错词池共用同一口径。
  * 不选择时什么都不发生，完全保留原有 SRS 结果。
  */
 export async function selfAssess(wordId: number, grade: SelfGrade): Promise<SelfAssessResult | null> {
@@ -591,7 +592,8 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
         proficiency,
         streak: 0,
         correctCount: prev.correctCount,
-        wrongCount: prev.wrongCount,
+        // #37：自评“遗忘”进入错词池（wrongCount+1），与答错入池同一口径
+        wrongCount: prev.wrongCount + 1,
         lapses: prev.status !== "new" ? prev.lapses + 1 : prev.lapses,
         intervalMinutes: INTERVAL_LADDER_MINUTES[0],
         nextReviewAt: null,
@@ -606,6 +608,8 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
         status: next.status,
         proficiency: next.proficiency,
         streak: next.streak,
+        correctCount: next.correctCount,
+        wrongCount: next.wrongCount,
         lapses: next.lapses,
         intervalMinutes: next.intervalMinutes,
         lastReviewedAt: now,

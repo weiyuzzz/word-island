@@ -1,5 +1,6 @@
 import { db } from "@/db";
 import { islandRaids, players, wordProgress, words } from "@/db/schema";
+import { initialProgress } from "@/lib/game/srs";
 import { dateKey, shuffle } from "@/lib/utils";
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { RaidSummary, RaidWave } from "@/lib/types";
@@ -136,6 +137,31 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
     const wave = raid.waves[waveIndex];
     if (!wave) throw new Error("波次数据异常");
     const hit = answerIndex === wave.correctIndex;
+    // #38：保卫战答错的词进入错词池（wrongCount+1），与学习会话共用同一错词池
+    // （wrongCount > 0 的词即进入错题复习与 countDue 统计）；
+    // 只记入池，不改动 SRS 熟练度/间隔等其他字段。无进度行时新建一行。
+    if (!hit) {
+      const init = initialProgress();
+      await tx
+        .insert(wordProgress)
+        .values({
+          userId: uid,
+          wordId: wave.wordId,
+          status: init.status,
+          proficiency: init.proficiency,
+          streak: init.streak,
+          correctCount: init.correctCount,
+          wrongCount: 1,
+          lapses: init.lapses,
+          intervalMinutes: init.intervalMinutes,
+          lastReviewedAt: null,
+          nextReviewAt: null,
+        })
+        .onConflictDoUpdate({
+          target: wordProgress.wordId,
+          set: { wrongCount: sql`${wordProgress.wrongCount} + 1` },
+        });
+    }
     const hearts = hit ? raid.hearts : raid.hearts - 1;
     const wavesResolved = raid.wavesResolved + 1;
     const coinsEarned = raid.coinsEarned + (hit ? WAVE_COINS : 0);
