@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { decks, players, reviewLogs, studySessions, wordProgress, words } from "@/db/schema";
 import { and, asc, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { answerReward, levelFromXp, sessionBonus } from "@/lib/game/economy";
-import { applyReview, chooseMode, gradeAnswer, initialProgress, INTERVAL_LADDER_MINUTES, MASTERED_MIN_INTERVAL, resolveStatus, type ProgressState } from "@/lib/game/srs";
+import { applyReview, applyWeightReview, chooseMode, gradeAnswer, initialProgress, initialWeightState, INTERVAL_LADDER_MINUTES, MASTERED_MIN_INTERVAL, resolveStatus, type ProgressState, type WeightState } from "@/lib/game/srs";
 import type {
   AnswerResult,
   ClientQuestion,
@@ -49,6 +49,20 @@ function toState(p: ProgressRow | undefined): ProgressState {
     intervalMinutes: p.intervalMinutes,
     nextReviewAt: p.nextReviewAt,
     lastReviewedAt: p.lastReviewedAt,
+  };
+}
+
+/** 错词权重与攻克模型状态（Issue #60），与基础 SRS 状态分开存放 */
+function toWeight(p: ProgressRow | undefined): WeightState {
+  if (!p) return initialWeightState();
+  return {
+    weight: p.weight,
+    spellStreak: p.spellStreak,
+    reviewStreak: p.reviewStreak,
+    conquered: p.conquered,
+    wrongCount: p.wrongCount,
+    intervalMinutes: p.intervalMinutes,
+    nextReviewAt: p.nextReviewAt,
   };
 }
 
@@ -149,15 +163,21 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
   const due = dueRows.map((r) => ({ w: r.w, status: r.p.status as WordStatus, proficiency: r.p.proficiency }));
   const fresh = freshRows.map((r) => ({ w: r.w, status: "new" as WordStatus, proficiency: r.p?.proficiency ?? 0 }));
 
-  // 错题复习：从答错过（wrongCount > 0）的词里按「错误次数 × 随机权重」抽取，
-  // 高频错词更容易被抽中，但每次组合都不一样
+  // 错题复习：从答错过（wrongCount > 0）的词里按「权重 w × 随机权重」抽取（Issue #60），
+  // 高频错词更容易被抽中，但每次组合都不一样；已攻克且未到复查期的词不参与抽样
   if (input.kind === "wrong" || input.kind === "wrong_dictation") {
     const wrongRows = await db
       .select({ w: words, p: wordProgress })
       .from(words)
       .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-      .where(and(deckFilter, gt(wordProgress.wrongCount, 0)))
-      .orderBy(sql`${wordProgress.wrongCount} * random() desc`)
+      .where(
+        and(
+          deckFilter,
+          gt(wordProgress.wrongCount, 0),
+          or(eq(wordProgress.conquered, false), isNull(wordProgress.nextReviewAt), lte(wordProgress.nextReviewAt, now)),
+        ),
+      )
+      .orderBy(sql`${wordProgress.weight} * random() desc`)
       .limit(size);
     if (wrongRows.length === 0) throw new Error("还没有错题记录：先正常练习，答错的单词会出现在这里。");
     selected = wrongRows.map((r) => ({ w: r.w, status: r.p.status as WordStatus, proficiency: r.p.proficiency }));
@@ -272,18 +292,21 @@ export async function submitAnswer(input: SubmitAnswerInput): Promise<AnswerResu
     const prev = toState(existing);
 
     if (q.answered) {
-      const [p] = await tx.select().from(players).orderBy(players.id).limit(1);
-      // 纯拼写等模式允许对同一题多次作答：重复提交不发奖，但若本次确实拼对了，
-      // 返回 correct=true 以便客户端展示「回答正确」而不是沿用首次的错误结果
-      const recheck = isCorrect(q, input.answer);
+      // 与 exploration.ts 的 resolveEvent 对齐：只取当前用户的玩家档案并加行锁，
+      // 不能用无 userId 过滤的 orderBy(id).limit(1)（会返回全库 id 最小的玩家）。
+      const player = await lockPlayer(tx, uid);
+      // 重复提交不发奖。correct 返回首次作答的存储值（与 DB / 会话统计一致）；
+      // 本次重试是否拼对另用 retryCorrect 标明，供客户端展示重试反馈。
+      const retryCorrect = isCorrect(q, input.answer);
       return {
-        correct: Boolean(q.wasCorrect) || recheck,
+        correct: Boolean(q.wasCorrect),
+        retryCorrect,
         correctAnswer: q.correct,
         word: toDetail(word),
         reward: { coins: 0, xp: 0, streakBonus: 0 },
         quality: q.wasCorrect ? 2 : 0,
         sessionStreak: session.currentStreak,
-        player: snapshot(p),
+        player: snapshot(player),
         leveledUp: false,
         statusBefore: prev.status,
         statusAfter: prev.status,
@@ -295,10 +318,21 @@ export async function submitAnswer(input: SubmitAnswerInput): Promise<AnswerResu
 
     const correct = isCorrect(q, input.answer);
     const responseMs = Math.max(0, Math.min(10 * 60_000, Math.round(input.responseMs || 0)));
-    // 错题复习是纯练习：不更新 SRS、不发奖、不计入任何统计
+    // 错题复习是纯练习：不更新 SRS、不发奖、不计入任何统计（权重模型也不推进）
     const practiceOnly = session.kind === "wrong" || session.kind === "wrong_dictation";
     const quality = gradeAnswer(correct, q.mode, responseMs, input.usedHint);
-    const next = practiceOnly ? prev : applyReview(prev, q.mode, quality, now);
+    const srsNext = practiceOnly ? prev : applyReview(prev, q.mode, quality, now);
+    // 高频错词权重与攻克模型（Issue #60）：只在普通作答会话中推进；
+    // 错词池内的词（答错过，或本次答错）按攻克阶梯排期，取代基础 SRS 的间隔
+    const weightNext = practiceOnly ? toWeight(existing) : applyWeightReview(toWeight(existing), q.mode, correct, now);
+    const inWrongPool = prev.wrongCount > 0 || !correct;
+    const next: ProgressState = practiceOnly
+      ? prev
+      : {
+          ...srsNext,
+          intervalMinutes: inWrongPool ? weightNext.intervalMinutes : srsNext.intervalMinutes,
+          nextReviewAt: inWrongPool ? weightNext.nextReviewAt : srsNext.nextReviewAt,
+        };
 
     if (!practiceOnly) {
       await tx
@@ -313,6 +347,10 @@ export async function submitAnswer(input: SubmitAnswerInput): Promise<AnswerResu
           wrongCount: next.wrongCount,
           lapses: next.lapses,
           intervalMinutes: next.intervalMinutes,
+          weight: weightNext.weight,
+          spellStreak: weightNext.spellStreak,
+          reviewStreak: weightNext.reviewStreak,
+          conquered: weightNext.conquered,
           lastReviewedAt: now,
           nextReviewAt: next.nextReviewAt,
           firstLearnedAt: now,
@@ -328,6 +366,10 @@ export async function submitAnswer(input: SubmitAnswerInput): Promise<AnswerResu
             wrongCount: next.wrongCount,
             lapses: next.lapses,
             intervalMinutes: next.intervalMinutes,
+            weight: weightNext.weight,
+            spellStreak: weightNext.spellStreak,
+            reviewStreak: weightNext.reviewStreak,
+            conquered: weightNext.conquered,
             lastReviewedAt: now,
             nextReviewAt: next.nextReviewAt,
             firstLearnedAt: sql`coalesce(${wordProgress.firstLearnedAt}, ${now.toISOString()}::timestamptz)`,
