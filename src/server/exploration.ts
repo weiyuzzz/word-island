@@ -339,7 +339,7 @@ export async function getMapState(): Promise<MapState> {
   const [learnedRow] = await db.select({ count: sql<number>`count(*)::int` }).from(wordProgress).where(and(eq(wordProgress.userId, uid), ne(wordProgress.status, "new")));
   const learned = learnedRow?.count ?? 0;
   const level = levelFromXp(player.xp).level;
-  const owned = new Set((await db.select().from(inventory).where(eq(inventory.userId, uid))).map((r) => r.itemKey));
+  const owned = new Map((await db.select().from(inventory).where(eq(inventory.userId, uid))).map((r) => [r.itemKey, r.qty] as const));
   const progressRows = await db.select().from(regionProgress).where(eq(regionProgress.userId, uid));
   const progressMap = new Map(progressRows.map((p) => [p.regionKey, p]));
 
@@ -367,7 +367,7 @@ export async function getMapState(): Promise<MapState> {
     regions,
     player: snapshot(player),
     active,
-    ownedItems: [...owned].map((key) => ({ key, qty: 0 })),
+    ownedItems: [...owned.entries()].map(([key, qty]) => ({ key, qty })),
     learnedCount: learned,
     quests: await getQuestViews(db, uid),
   };

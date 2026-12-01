@@ -80,7 +80,7 @@ export async function getQuestViews(executor: DbExecutor = db, userId?: number):
   return views;
 }
 
-export async function claimQuest(questKey: string): Promise<{ quests: QuestView[]; coins: number; xp: number; item: string | null; leveledUp: boolean }> {
+export async function claimQuest(questKey: string): Promise<{ quests: QuestView[]; coins: number; xp: number; item: string | null; leveledUp: boolean; ownedItems: { key: string; qty: number }[] }> {
   const def = getQuest(questKey);
   if (!def) throw new Error("任务不存在");
   const uid = await currentUserId();
@@ -115,12 +115,15 @@ export async function claimQuest(questKey: string): Promise<{ quests: QuestView[
     }
     await bumpDaily(tx, uid, dateKey(), { coinsEarned: def.reward.coins, xpEarned: def.reward.xp });
 
+    const ownedRows = await tx.select().from(inventory).where(eq(inventory.userId, uid));
+
     return {
       quests: await getQuestViews(tx, uid),
       coins: def.reward.coins,
       xp: def.reward.xp,
       item: def.itemReward ?? null,
       leveledUp: levelFromXp(updated.xp).level > levelBefore,
+      ownedItems: ownedRows.map((r) => ({ key: r.itemKey, qty: r.qty })),
     };
   });
 }
