@@ -297,7 +297,7 @@ export async function storeArticles(items: RawArticle[]): Promise<IngestResult> 
 
 export async function ingestSource(source: "conversation" | "guardian" | "bbc"): Promise<IngestResult> {
   const items = source === "conversation" ? await fetchConversation() : source === "guardian" ? await fetchGuardian() : await fetchBbc();
-  return sanitizeIngestResult(await storeArticles(items))
+  return sanitizeIngestResult(await storeArticles(items));
 }
 
 /** 热点抓取：Guardian 优先，失败或无 key 时回退 BBC；两者都空则返回 null 提示 */
