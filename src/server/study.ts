@@ -293,7 +293,8 @@ export async function submitAnswer(input: SubmitAnswerInput): Promise<AnswerResu
     if (!word) throw new Error("单词已被删除");
     const [existing] = await tx.select().from(wordProgress).where(and(eq(wordProgress.wordId, q.wordId), eq(wordProgress.userId, uid)));
     const prev = toState(existing);
-      if (q.answered) {
+
+    if (q.answered) {
       // 与 exploration.ts 的 resolveEvent 对齐：只取当前用户的玩家档案并加行锁，
       // 不能用无 userId 过滤的 orderBy(id).limit(1)（会返回全库 id 最小的玩家）。
       const player = await lockPlayer(tx, uid);
