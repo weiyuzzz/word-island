@@ -469,10 +469,12 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
     const payload = row.payload;
     const q = payload.questions[input.questionIndex];
     if (!q) throw new Error("题目不存在");
-    const [word] = await tx.select().from(words).where(eq(words.id, q.wordId));
+    // #26：同 study.ts submitAnswer——单词与进度查询按当前用户过滤，防止伪造
+        // 事件 payload 里混入他人 wordId 时读到 / 覆盖他人的 wordProgress 行。
+    const [word] = await tx.select().from(words).where(and(eq(words.id, q.wordId), eq(words.userId, uid)));
     if (!word) throw new Error("单词已被删除");
 
-    const [existing] = await tx.select().from(wordProgress).where(eq(wordProgress.wordId, q.wordId));
+    const [existing] = await tx.select().from(wordProgress).where(and(eq(wordProgress.wordId, q.wordId), eq(wordProgress.userId, uid)));
     const prev = toState(existing);
     const player = await lockPlayer(tx, uid);
 

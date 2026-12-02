@@ -286,9 +286,12 @@ export async function submitAnswer(input: SubmitAnswerInput): Promise<AnswerResu
     if (session.finishedAt) throw new Error("该学习会话已结束");
     const q = session.questions[input.index];
     if (!q) throw new Error("题目不存在");
-    const [word] = await tx.select().from(words).where(eq(words.id, q.wordId));
+    // #26：单词与进度查询都要按当前用户过滤。题目来自服务端会话快照，正常流程
+        // 下 wordId 一定属于当前用户；这里显式校验是纵深防御——伪造会话快照里混入
+        // 他人 wordId 时直接失败，不会读到 / 覆盖他人的 wordProgress 行。
+    const [word] = await tx.select().from(words).where(and(eq(words.id, q.wordId), eq(words.userId, uid)));
     if (!word) throw new Error("单词已被删除");
-    const [existing] = await tx.select().from(wordProgress).where(eq(wordProgress.wordId, q.wordId));
+    const [existing] = await tx.select().from(wordProgress).where(and(eq(wordProgress.wordId, q.wordId), eq(wordProgress.userId, uid)));
     const prev = toState(existing);
 
     if (q.answered) {
