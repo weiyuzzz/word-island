@@ -19,7 +19,7 @@ import {
   registerAndLogin,
 } from "./auth";
 import { audioStats, backfillAllAudio } from "./audio";
-import { ADMIN_GATE_COOKIE, ADMIN_GATE_MAX_AGE, SESSION_COOKIE, currentUserId, destroySession, requireAdmin, sessionCookieOptions } from "./session";
+import { SESSION_COOKIE, confirmAdminPassword, currentUserId, destroySession, markSessionAdminVerified, requireAdminGate } from "./session";
 import {
   addToReadingVocab,
   analyzeSentenceAction,
@@ -257,7 +257,12 @@ export async function loginAction(input: { username: string; password: string })
   return run(() => loginUser(parsed.data.username, parsed.data.password, { ip }));
 }
 
-/** 后台专用登录：复用账号密码校验，成功后额外写入 12 小时有效的后台校验 cookie。 */
+/**
+ * 后台专用登录：复用账号密码校验，成功后在服务端把当前会话标记为已通过
+ * 二次验证（30 分钟有效，见 src/server/session.ts Issue #10）。
+ * 旧版把 gate cookie 设为与会话 token 相同的值，客户端可伪造，已废弃：
+ * 验证标志只存在服务端的会话行上，不再写入任何 cookie。
+ */
 export async function adminLoginAction(input: { username: string; password: string }) {
   const parsed = schemas.login.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
@@ -265,11 +270,24 @@ export async function adminLoginAction(input: { username: string; password: stri
   const res = await run(() => loginUser(parsed.data.username, parsed.data.password, { ip }));
   if (!res.ok) return res;
   if (res.data.role !== "admin") return { ok: false, error: "需要管理员权限" } as ActionResult<never>;
-  const jar = await cookies();
-  const token = jar.get(SESSION_COOKIE)?.value;
-  if (!token) return { ok: false, error: "登录状态异常，请重试" } as ActionResult<never>;
-  jar.set(ADMIN_GATE_COOKIE, token, await sessionCookieOptions(ADMIN_GATE_MAX_AGE));
+  const marked = await run(async () => {
+    const jar = await cookies();
+    const token = jar.get(SESSION_COOKIE)?.value;
+    if (!token) throw new Error("登录状态异常，请重试");
+    await markSessionAdminVerified(token);
+  });
+  if (!marked.ok) return { ok: false, error: marked.error } as ActionResult<never>;
   return res;
+}
+
+/**
+ * 已登录管理员的密码二次确认：校验当前管理员本人的密码，通过后刷新
+ * 服务端二次验证标志（30 分钟有效）。用于验证过期后重新进入管理区。
+ */
+export async function confirmAdminPasswordAction(input: { password: string }) {
+  const parsed = schemas.confirmAdminPassword.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => confirmAdminPassword(parsed.data.password));
 }
 
 export async function registerAction(input: { username: string; password: string }) {
@@ -419,7 +437,7 @@ export async function manualImportArticleAction(input: {
   const parsed = schemas.manualImport.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
   return run(async () => {
-    await requireAdmin();
+    await requireAdminGate();
     return importManualArticle(parsed.data);
   });
 }
@@ -428,7 +446,7 @@ export async function ingestArticlesAction(source: "conversation" | "guardian" |
   const parsed = schemas.ingestSource.safeParse(source);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
   return run(async () => {
-    await requireAdmin();
+    await requireAdminGate();
     if (parsed.data === "news") return ingestNews();
     return ingestSource(parsed.data);
   });

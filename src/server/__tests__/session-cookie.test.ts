@@ -38,10 +38,11 @@ import { sessions, users } from "@/db/schema";
 import { adminResetPassword, createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
 import {
-  ADMIN_GATE_COOKIE,
+  LEGACY_ADMIN_GATE_COOKIE,
   SESSION_COOKIE,
   __setUserForTest,
   createSession,
+  markSessionAdminVerified,
   sessionCookieOptions,
   shouldUseSecureCookies,
   verifyPassword,
@@ -169,30 +170,27 @@ describe("写 Cookie 接线（真实数据库 + 模拟请求头）", () => {
     expect(calls[0].options).toMatchObject({ secure: false, httpOnly: true, sameSite: "lax" });
   });
 
-  it("HTTPS 下后台登录同时给会话与 gate Cookie 加 secure", async () => {
+  it("HTTPS 下后台登录：会话 Cookie 带 secure，服务端二次验证已打标且不再写 gate cookie", async () => {
     mockForwardedProto = "https";
     const res = await adminLoginAction({ username: "cookieadmin", password: "test123456" });
     expect(res.ok).toBe(true);
     expect(setCallsFor(SESSION_COOKIE)[0].options).toMatchObject({ secure: true });
-    const gate = setCallsFor(ADMIN_GATE_COOKIE);
-    expect(gate).toHaveLength(1);
-    expect(gate[0].options).toMatchObject({
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 12 * 3600,
-      secure: true,
-    });
-    // gate 值与会话 token 相同（既有行为不变）
-    expect(gate[0].value).toBe(setCallsFor(SESSION_COOKIE)[0].value);
+    // #10 已合并：gate 不再是客户端 cookie，不应再写入任何 gate cookie
+    expect(setCallsFor(LEGACY_ADMIN_GATE_COOKIE)).toHaveLength(0);
+    // 服务端会话行已打上二次验证标志（30 分钟有效）
+    const rows = await db.select().from(sessions).where(eq(sessions.userId, adminId));
+    expect(rows.some((r) => r.adminVerifiedUntil != null && r.adminVerifiedUntil.getTime() > Date.now())).toBe(true);
     expect(adminId).toBeGreaterThan(0);
   });
 
-  it("HTTP 下后台登录的 gate Cookie 不带 secure", async () => {
+  it("HTTP 下后台登录：会话 Cookie 不带 secure，服务端二次验证已打标且不再写 gate cookie", async () => {
     mockForwardedProto = "http";
     const res = await adminLoginAction({ username: "cookieadmin", password: "test123456" });
     expect(res.ok).toBe(true);
-    expect(setCallsFor(ADMIN_GATE_COOKIE)[0].options).toMatchObject({ secure: false });
+    expect(setCallsFor(SESSION_COOKIE)[0].options).toMatchObject({ secure: false });
+    expect(setCallsFor(LEGACY_ADMIN_GATE_COOKIE)).toHaveLength(0);
+    const rows = await db.select().from(sessions).where(eq(sessions.userId, adminId));
+    expect(rows.some((r) => r.adminVerifiedUntil != null && r.adminVerifiedUntil.getTime() > Date.now())).toBe(true);
   });
 });
 
@@ -207,12 +205,14 @@ describe("失窃会话吊销路径（#8 验收：改密作废全部会话）", (
     adminId = admin.id;
     const victim = await createUserAccount("revokevictim", "oldpassword");
     victimId = victim.id;
-    // 管理员持一个有效会话（供 requireAdmin 校验）
+    // 管理员持一个有效会话（供 requireAdmin 校验），并按 #10 打上二次验证标志，
+    // 否则 adminResetPassword 的 requireAdminGate 会直接抛“需要二次验证”
     await db.insert(sessions).values({
       token: "admin-valid-token",
       userId: adminId,
       expiresAt: new Date(Date.now() + 3600_000),
     });
+    await markSessionAdminVerified("admin-valid-token");
     // 受害者两个会话：一个被窃、一个正常
     await db.insert(sessions).values([
       { token: "victim-stolen-token", userId: victimId, expiresAt: new Date(Date.now() + 3600_000) },

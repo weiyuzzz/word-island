@@ -3,9 +3,16 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { LogIn, ShieldCheck } from "lucide-react";
-import { adminLoginAction } from "@/server/actions";
+import { adminLoginAction, confirmAdminPasswordAction } from "@/server/actions";
 
-export function AdminLogin({ hint }: { hint?: string }) {
+/**
+ * 后台入口（Issue #10 真正二次验证）：
+ * - login：未登录 / 非管理员，用管理员用户名 + 密码登录，登录成功即完成
+ *   二次验证（服务端会话标志，有效期 ADMIN_GATE_MINUTES 分钟）。
+ * - reverify：已登录管理员的二次验证已过期，只需本人再输一次密码确认，
+ *   不创建新会话、不重新登录。
+ */
+export function AdminLogin({ hint, mode = "login" }: { hint?: string; mode?: "login" | "reverify" }) {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -15,7 +22,10 @@ export function AdminLogin({ hint }: { hint?: string }) {
   const submit = () => {
     setError(null);
     startTransition(async () => {
-      const res = await adminLoginAction({ username, password });
+      const res =
+        mode === "reverify"
+          ? await confirmAdminPasswordAction({ password })
+          : await adminLoginAction({ username, password });
       if (!res.ok) {
         setError(res.error);
         return;
@@ -32,7 +42,9 @@ export function AdminLogin({ hint }: { hint?: string }) {
             <ShieldCheck className="h-7 w-7" />
           </span>
           <h1 className="mt-4 text-xl font-bold tracking-tight">后台管理</h1>
-          <p className="mt-1 text-sm text-slate-500">请输入管理员账号密码后继续</p>
+          <p className="mt-1 text-sm text-slate-500">
+            {mode === "reverify" ? "二次验证已过期，请再次输入密码后继续" : "请输入管理员账号密码后继续"}
+          </p>
         </div>
 
         <form
@@ -42,16 +54,18 @@ export function AdminLogin({ hint }: { hint?: string }) {
             submit();
           }}
         >
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium">管理员用户名</span>
-            <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="username"
-              placeholder="输入管理员用户名"
-              className="h-11 w-full rounded-2xl border border-slate-200 px-3 text-sm outline-none focus:border-ocean-400"
-            />
-          </label>
+          {mode === "login" && (
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-medium">管理员用户名</span>
+              <input
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username"
+                placeholder="输入管理员用户名"
+                className="h-11 w-full rounded-2xl border border-slate-200 px-3 text-sm outline-none focus:border-ocean-400"
+              />
+            </label>
+          )}
           <label className="block">
             <span className="mb-1.5 block text-sm font-medium">密码</span>
             <input
@@ -68,14 +82,17 @@ export function AdminLogin({ hint }: { hint?: string }) {
 
           <button
             type="submit"
-            disabled={pending || !username.trim() || !password}
+            disabled={pending || !password || (mode === "login" && !username.trim())}
             className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-ocean-500 text-sm font-medium text-white transition hover:bg-ocean-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <LogIn className="h-4 w-4" />
             {pending ? "请稍候…" : "验证并进入"}
           </button>
         </form>
-        <p className="mt-4 text-center text-xs text-slate-400">后台验证有效期 12 小时，退出登录后立即失效</p>
+        <p className="mt-4 text-center text-xs text-slate-400">
+          二次验证有效期 30 分钟，退出登录后立即失效
+          {/* 与服务端 ADMIN_GATE_MINUTES（src/server/session.ts）保持一致 */}
+        </p>
       </div>
     </div>
   );
