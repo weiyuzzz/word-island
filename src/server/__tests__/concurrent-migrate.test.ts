@@ -28,8 +28,8 @@ async function assertMigrated() {
   );
   expect(tables.rows[0].n).toBe(24);
   const migs = await db.execute(sql`select count(*)::int as n from drizzle.__drizzle_migrations`);
-  // 迁移记录数 = 0000 + 0001 + #60 新增的 0002（权重字段）；以后新增迁移时同步改这里
-  expect(migs.rows[0].n).toBe(3);
+  // 迁移记录数 = 0000 + 0001 + #60 新增的 0002（权重字段）+ #10 新增的 0003（管理员验证标志）；以后新增迁移时同步改这里
+  expect(migs.rows[0].n).toBe(4);
 }
 
 describe("并发迁移守卫（Issue #1 评审回归）", () => {
@@ -37,13 +37,13 @@ describe("并发迁移守卫（Issue #1 评审回归）", () => {
     await pool.end();
   });
 
-  it("两个并发 runMigrations() 都成功，24 张表 + 3 条迁移记录", async () => {
+  it("两个并发 runMigrations() 都成功，24 张表 + 4 条迁移记录", async () => {
     await emptyDb();
     await Promise.all([runMigrations(), runMigrations()]);
     await assertMigrated();
   });
 
-  it("两个并发 ensureSeeded() 都成功，24 张表 + 3 条迁移记录", async () => {
+  it("两个并发 ensureSeeded() 都成功，24 张表 + 4 条迁移记录", async () => {
     await emptyDb();
     await Promise.all([ensureSeeded(), ensureSeeded()]);
     await assertMigrated();

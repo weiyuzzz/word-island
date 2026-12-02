@@ -12,14 +12,42 @@ import { sql } from "drizzle-orm";
 
 const UA = "WordIsland/1.0 (personal reading practice; contact: admin@localhost)";
 
+/**
+ * #21：ingest 错误脱敏。httpGet 的失败错误已由 #3 去掉 URL，但上游错误原文
+  * （如网络异常）仍可能含完整 URL / 查询串里的 api-key；ingestNews 会把这些
+   * 原文原样放进 errors 数组并经 Action 返回前端。所有对外 errors 与相关日志
+    * 只保留脱敏摘要：去掉 URL、去掉疑似密钥参数、截断长度；定位问题靠调用点
+     * 与状态码，不靠错误原文里的 URL。
+      */
+export function sanitizeIngestError(raw: unknown): string {
+    const s = String(raw instanceof Error ? raw.message : raw).trim();
+    return s
+      .replace(/https?:\/\/[^\s"'<>]*/gi, "[url]")
+      .replace(/([?&](?:api[_-]?key|token|secret)=)[^&\s"'<>]*/gi, "$1[已脱敏]")
+      .replace(/\b(api[_-]?key\s*[:=]\s*)[^\s,;]+/gi, "$1[已脱敏]")
+      .slice(0, 200);
+}
+
+/** errors 数组脱敏：所有对外返回的 ingest 错误只保留摘要（#21）。 */
+function sanitizeIngestResult<T extends IngestResult>(r: T): T {
+    return { ...r, errors: r.errors.map(sanitizeIngestError) };
+}
+
 // 导出仅供单测：断言失败错误里不含完整 URL / 密钥（#3 与 #21 联合验收）。
 export async function httpGet(url: string, timeoutMs = 20000): Promise<string> {
-  const res = await fetch(url, {
-    headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,application/xml,application/json;q=0.9,*/*;q=0.8" },
-    signal: AbortSignal.timeout(timeoutMs),
-    cache: "no-store",
-  });
-  // #3 / #21：错误里不再拼接完整 URL。部分上游 URL 的查询串里带 API key
+  let res: Response;
+    try {
+          res = await fetch(url, {
+      headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,application/xml,application/json;q=0.9,*/*;q=0.8" },
+      signal: AbortSignal.timeout(timeoutMs),
+      cache: "no-store",
+          });
+    } catch (e) {
+          // #21：fetch 层抛出的错误原文也可能含完整 URL（如某些网络错误会把 URL
+          // 拼进 message），先脱敏再抛出，调用方的日志与 errors 数组都只拿到摘要。
+          throw new Error(sanitizeIngestError(e));
+    }
+   // #3 / #21：错误里不再拼接完整 URL。部分上游 URL 的查询串里带 API key
   //（如 Guardian 的 api-key），一旦拼进错误信息就会随 ingest 错误一路
   // 透传到客户端/日志。只保留状态码，定位问题靠服务端日志的调用点。
   if (!res.ok) throw new Error(`请求失败 ${res.status}`);
@@ -116,7 +144,7 @@ export async function fetchConversation(limitPerSection = 3): Promise<RawArticle
         taken++;
       }
     } catch (e) {
-      console.error(`[ingest] conversation/${section} 抓取失败`, e);
+      console.error(`[ingest] conversation/${section} 抓取失败`, sanitizeIngestError(e));
     }
   }
   return out;
@@ -131,7 +159,7 @@ async function guardianArticleIds(key: string): Promise<string[]> {
     const ids: string[] = JSON.parse(raw)?.response?.results?.map((r: { id: string }) => r.id) ?? [];
     if (ids.length > 0) return ids;
   } catch (e) {
-    console.error("[ingest] guardian most-viewed 不可用，回退最新新闻搜索", e);
+    console.error("[ingest] guardian most-viewed 不可用，回退最新新闻搜索", sanitizeIngestError(e));
   }
   // 注意：Guardian search 的多 section 逗号参数会返回 0 结果，因此取最新后本地按 section 白名单过滤
   const raw = await httpGet(
@@ -169,7 +197,7 @@ export async function fetchGuardian(limit = 4): Promise<RawArticle[]> {
         isNews: true,
       });
     } catch (e) {
-      console.error(`[ingest] guardian ${id} 抓取失败`, e);
+      console.error(`[ingest] guardian ${id} 抓取失败`, sanitizeIngestError(e));
     }
   }
   return out;
@@ -212,11 +240,11 @@ export async function fetchBbc(limit = 3): Promise<RawArticle[]> {
           });
           taken++;
         } catch (e) {
-          console.error("[ingest] bbc 正文抓取失败", e);
+          console.error("[ingest] bbc 正文抓取失败", sanitizeIngestError(e));
         }
       }
     } catch (e) {
-      console.error("[ingest] bbc 订阅抓取失败", e);
+      console.error("[ingest] bbc 订阅抓取失败", sanitizeIngestError(e));
     }
   }
   return out;
@@ -260,7 +288,7 @@ export async function storeArticles(items: RawArticle[]): Promise<IngestResult> 
         .returning({ id: articles.id });
       inserted += rows.length;
     } catch (e) {
-      console.error("[ingest] 入库失败", item.title, e);
+      console.error("[ingest] 入库失败", item.title, sanitizeIngestError(e));
       errors.push(`入库失败：${item.title}`);
     }
   }
@@ -268,9 +296,8 @@ export async function storeArticles(items: RawArticle[]): Promise<IngestResult> 
 }
 
 export async function ingestSource(source: "conversation" | "guardian" | "bbc"): Promise<IngestResult> {
-  if (source === "conversation") return storeArticles(await fetchConversation());
-  if (source === "guardian") return storeArticles(await fetchGuardian());
-  return storeArticles(await fetchBbc());
+  const items = source === "conversation" ? await fetchConversation() : source === "guardian" ? await fetchGuardian() : await fetchBbc();
+  return sanitizeIngestResult(await storeArticles(items));
 }
 
 /** 热点抓取：Guardian 优先，失败或无 key 时回退 BBC；两者都空则返回 null 提示 */
@@ -279,17 +306,17 @@ export async function ingestNews(): Promise<IngestResult & { fallback: string | 
   if (process.env.GUARDIAN_API_KEY) {
     try {
       const r = await storeArticles(await fetchGuardian());
-      if (r.inserted > 0) return { ...r, fallback: null };
+      if (r.inserted > 0) return sanitizeIngestResult({ ...r, fallback: null });
       errors.push(...r.errors);
     } catch (e) {
-      errors.push(String(e));
+      errors.push(sanitizeIngestError(e));
     }
   }
   try {
     const r = await storeArticles(await fetchBbc());
-    return { ...r, errors: [...errors, ...r.errors], fallback: process.env.GUARDIAN_API_KEY ? "guardian" : "bbc" };
+    return sanitizeIngestResult({ ...r, errors: [...errors, ...r.errors], fallback: process.env.GUARDIAN_API_KEY ? "guardian" : "bbc" });
   } catch (e) {
-    return { fetched: 0, inserted: 0, errors: [...errors, String(e)], fallback: null };
+    return sanitizeIngestResult({ fetched: 0, inserted: 0, errors: [...errors, sanitizeIngestError(e)], fallback: null });
   }
 }
 

@@ -107,6 +107,9 @@ export const schemas = {
     password: z.string().min(8).max(64),
   }),
   adminDeleteUser: z.number().int().positive(),
+  confirmAdminPassword: z.object({
+    password: z.string().min(1).max(64),
+  }),
   // ---------- 书屿 ----------
   readingSlot: z.enum(["deep", "broad", "news"]),
   saveProgress: z.object({
