@@ -18,7 +18,7 @@ import {
 } from "@/db/schema";
 import { adminDeleteUser, createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest, confirmAdminPassword } from "../session";
 import { startExploration } from "../exploration";
 
 // adminDeleteUser 经 requireAdmin 鉴权，后者读 next/headers 的会话 cookie。
@@ -69,6 +69,9 @@ describe("adminDeleteUser 删用户无孤儿行 (#11)", () => {
       userId: adminId,
       expiresAt: new Date(Date.now() + 3600_000),
     });
+    // #10：管理操作前置 requireAdminGate()，只建会话不够，还要真实二次验证
+    // （用管理员本人口令走 confirmAdminPassword，打上服务端验证标志）
+    await confirmAdminPassword("test123456");
   });
 
   afterAll(async () => {

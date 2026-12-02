@@ -47,6 +47,10 @@ export const sessions = pgTable("sessions", {
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  // 管理员二次验证（Issue #10）：服务端标志，记录该会话最近一次通过密码
+  // 二次确认的时间。NULL = 未验证。客户端 cookie 里只有随机会话 token，
+  // 验证状态本身不存在于客户端，因此无法伪造；登出删除会话行即失效。
+  adminVerifiedUntil: timestamp("admin_verified_until", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
