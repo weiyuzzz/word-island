@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { adminResetPassword, createUserAccount, loginUser } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest, confirmAdminPassword } from "../session";
 import { loginAction } from "../actions";
 import { schemas } from "../validate";
 import {
@@ -221,6 +221,8 @@ describe("密码下限 8 位（#9，产品可见改动）", () => {
   it("adminResetPassword：7 位被拒，8 位通过且旧密码失效、新密码可登录", async () => {
     // 管理员登录拿到会话（cookie 写进内存 jar），requireAdmin 靠它校验
     await loginUser("pwdadmin", "admin-password-1");
+    // #10：adminResetPassword 前置 requireAdminGate()，只登录不够，还要真实二次验证
+    await confirmAdminPassword("admin-password-1");
     const target = await createUserAccount("resettarget", "old-password-1");
     await expect(adminResetPassword(target.id, "1234567")).rejects.toThrow("密码至少 8 位");
     await adminResetPassword(target.id, "new-password-8");
