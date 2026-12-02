@@ -1,5 +1,5 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { db } from "@/db";
 import { sessions, users } from "@/db/schema";
 import { and, eq, gt } from "drizzle-orm";
@@ -43,12 +43,53 @@ export async function createSession(userId: number): Promise<void> {
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 3600 * 1000);
   await db.insert(sessions).values({ token, userId, expiresAt });
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, token, {
+  jar.set(SESSION_COOKIE, token, await sessionCookieOptions(SESSION_DAYS * 24 * 3600));
+}
+
+/**
+ * Cookie 是否带 secure 标志（#8）：
+ * - 有请求上下文时按实际协议决定：反代传来的 x-forwarded-proto=https 才加 secure。
+ *   生产 HTTPS（Cloudflare Tunnel 等 TLS 终止）→ secure；明文 HTTP → 明确豁免。
+ * - 明文 HTTP 必须豁免：本地开发是 http://localhost，树莓派部署文档推荐的
+ *   Tailscale 访问也是 http://100.x.x.x:3000；secure cookie 在明文 HTTP 下浏览器
+ *   根本不会存，加了就登录不上。
+ * - 区分“无请求上下文”与“有请求上下文但头缺失”：只有 headers() 抛错（真正无
+ *   请求上下文，如测试/脚本）时才兜底用 NODE_ENV；headers() 成功但头缺失说明
+ *   是直连请求、即明文 HTTP，必须返回 false——不能用 NODE_ENV=production
+ *   兜底，否则 Tailscale 直连部署（NODE_ENV=production、无反代头）会误加 secure。
+ */
+export async function shouldUseSecureCookies(): Promise<boolean> {
+  let proto: string | undefined;
+  try {
+    proto = (await headers())
+      .get("x-forwarded-proto")
+      ?.split(",")[0]
+      ?.trim()
+      .toLowerCase();
+  } catch {
+    // 真正无请求上下文，兜底用 NODE_ENV：production 视为 HTTPS 部署。
+    return process.env.NODE_ENV === "production";
+  }
+  // 有请求上下文但头缺失 = 直连明文 HTTP → 不带 secure。
+  if (!proto) return false;
+  return proto === "https";
+}
+
+/** 会话类 Cookie 的公共属性（#8）：secure 标志按实际请求协议判定 */
+export async function sessionCookieOptions(maxAgeSeconds: number): Promise<{
+  httpOnly: boolean;
+  sameSite: "lax";
+  path: string;
+  maxAge: number;
+  secure: boolean;
+}> {
+  return {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
-    maxAge: SESSION_DAYS * 24 * 3600,
-  });
+    maxAge: maxAgeSeconds,
+    secure: await shouldUseSecureCookies(),
+  };
 }
 
 export async function destroySession(): Promise<void> {
