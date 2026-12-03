@@ -23,12 +23,13 @@ import {
   words,
 } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
+import { randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { BUILTIN_DECKS, rowToWord } from "@/data/vocabulary";
 import { INITIAL_CABIN_SLOT } from "@/lib/game/buildings";
 import { levelFromXp } from "@/lib/game/economy";
 import { normalizeWord } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
-import { createSession, hashPassword, requireAdminGate, verifyPassword } from "./session";
+import { createSession, currentUserId, hashPassword, requireAdminGate, verifyPassword } from "./session";
 import { checkLoginRateLimit, recordLoginFailure, resetLoginFailures } from "./rate-limit";
 import { ensureSeeded } from "./player";
 
@@ -87,10 +88,32 @@ async function seedUserGames(tx: Parameters<Parameters<typeof db.transaction>[0]
 }
 
 /**
+ * 生成随机初始密码（Issue #22）：14 位，只用不易混淆、不必转义的字符
+ * （去掉 0/O、1/l/I），用 crypto.randomInt 逐位取，熵约 81 bit。
+ * 只返回给调用方一次，由管理员当面/当次转交给新用户；不写日志、不存明文。
+ */
+const RANDOM_PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const RANDOM_PASSWORD_LENGTH = 14;
+
+export function generateRandomPassword(): string {
+  let password = "";
+  for (let i = 0; i < RANDOM_PASSWORD_LENGTH; i++) {
+    password += RANDOM_PASSWORD_ALPHABET[randomInt(RANDOM_PASSWORD_ALPHABET.length)];
+  }
+  return password;
+}
+
+/**
  * 创建账号：第一个注册的用户自动成为管理员，并接管升级前遗留的单人数据；
  * 每个账号注册时获得独立的玩家档案、初始建筑与内置词库副本。
+ * opts.mustChangePassword（Issue #22）：仅管理员创建账号时置位，用户首次
+ * 登录后必须先改密；自行注册的账号不置位。
  */
-export async function createUserAccount(username: string, password: string): Promise<{ id: number; username: string; role: string }> {
+export async function createUserAccount(
+  username: string,
+  password: string,
+  opts: { mustChangePassword?: boolean } = {},
+): Promise<{ id: number; username: string; role: string; mustChangePassword: boolean }> {
   const name = validateCredentials(username, password);
   await ensureSeeded();
   return db.transaction(async (tx) => {
@@ -106,7 +129,7 @@ export async function createUserAccount(username: string, password: string): Pro
     const role = count === 0 ? "admin" : "user";
     const [user] = await tx
       .insert(users)
-      .values({ username: name, passwordHash: hashPassword(password), role })
+      .values({ username: name, passwordHash: hashPassword(password), role, mustChangePassword: opts.mustChangePassword ?? false })
       .returning();
 
     if (count === 0) {
@@ -117,7 +140,7 @@ export async function createUserAccount(username: string, password: string): Pro
     }
 
     await seedUserGames(tx, user.id);
-    return { id: user.id, username: user.username, role };
+    return { id: user.id, username: user.username, role, mustChangePassword: user.mustChangePassword };
   });
 }
 
@@ -129,12 +152,15 @@ export async function createUserAccount(username: string, password: string): Pro
  * - 失败记一次（含不存在的用户名，错误文案与存在用户一致，不泄露用户
  *   是否存在）；成功后该用户名与该 IP 的失败计数清零，正常登录不受影响。
  * - 内存限流只做单机防护（同 #3 的 AI/TTS 限流）；现有用户密码不受影响。
+ * - Issue #22：返回 mustChangePassword，置位的用户登录后须先改密才能正常
+ *   使用（登录页据此跳改密页；服务端以 currentUserId() 拦截关键操作）。
+ *   会话照常创建——改密接口本身要靠当前会话认出用户。
  */
 export async function loginUser(
   username: string,
   password: string,
   opts: { ip?: string } = {},
-): Promise<{ id: number; username: string; role: string }> {
+): Promise<{ id: number; username: string; role: string; mustChangePassword: boolean }> {
   await ensureSeeded();
   const name = username.trim();
   checkLoginRateLimit(name, opts.ip);
@@ -145,13 +171,33 @@ export async function loginUser(
   }
   resetLoginFailures(name, opts.ip);
   await createSession(user.id);
-  return { id: user.id, username: user.username, role: user.role };
+  return { id: user.id, username: user.username, role: user.role, mustChangePassword: user.mustChangePassword };
 }
 
-export async function registerAndLogin(username: string, password: string): Promise<{ id: number; username: string; role: string }> {
+export async function registerAndLogin(username: string, password: string): Promise<{ id: number; username: string; role: string; mustChangePassword: boolean }> {
   const user = await createUserAccount(username, password);
   await createSession(user.id);
   return user;
+}
+
+/**
+ * 自行修改密码（Issue #22）：供带 mustChangePassword 标志的用户首次登录后
+ * 改密，也供普通用户主动改密。校验当前密码（防会话被盗后直接改密），新密
+ * 码至少 8 位且与当前密码不同；成功后清除改密标志。
+ * 注意：与 adminResetPassword 不同，这里不踢掉其它会话——旧密码已失效，
+ * 其它会话都属于本人；改密后当前会话继续有效。
+ */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  const userId = await currentUserId({ allowPendingPasswordChange: true });
+  if (newPassword.length < 8) throw new Error("密码至少 8 位");
+  if (newPassword.length > 64) throw new Error("密码过长");
+  const [row] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!row || !verifyPassword(currentPassword, row.passwordHash)) throw new Error("当前密码不正确");
+  if (currentPassword === newPassword) throw new Error("新密码不能与当前密码相同");
+  await db
+    .update(users)
+    .set({ passwordHash: hashPassword(newPassword), mustChangePassword: false })
+    .where(eq(users.id, userId));
 }
 
 // ---------- 后台管理 ----------
@@ -167,6 +213,7 @@ export interface AdminUserRow {
   totalWords: number;
   learned: number;
   mastered: number;
+  mustChangePassword: boolean;
 }
 
 export async function listUsersForAdmin(): Promise<AdminUserRow[]> {
@@ -178,6 +225,7 @@ export async function listUsersForAdmin(): Promise<AdminUserRow[]> {
       username: users.username,
       role: users.role,
       createdAt: users.createdAt,
+      mustChangePassword: users.mustChangePassword,
       coins: players.coins,
       xp: players.xp,
       totalWords: sql<number>`(select count(*)::int from ${words} where ${words.userId} = ${users.id})`,
@@ -198,20 +246,31 @@ export async function listUsersForAdmin(): Promise<AdminUserRow[]> {
     totalWords: r.totalWords,
     learned: r.learned,
     mastered: r.mastered,
+    mustChangePassword: r.mustChangePassword,
   }));
 }
 
-export async function adminCreateUser(username: string, password: string): Promise<void> {
+/**
+ * 管理员创建用户（Issue #22）：不再接受管理员自填的初始密码（此前惯用
+ * 123456，人人皆知），改为服务端生成 14 位随机密码，并把用户置为“须改密”。
+ * 随机密码只随本次返回值交给管理员展示一次：不写日志、不存明文、不提供
+ * 再次查询的接口；管理员须当次把密码转交给新用户，用户首次登录后强制改密。
+ * 返回值里的 password 就是唯一一次交付，调用方（Action → 管理界面）负责
+ * 只展示一次，展示后不再从任何接口取回。
+ */
+export async function adminCreateUser(username: string): Promise<{ id: number; username: string; role: string; password: string }> {
   await requireAdminGate();
-  const user = await createUserAccount(username, password);
+  const password = generateRandomPassword();
+  const user = await createUserAccount(username, password, { mustChangePassword: true });
   if (user.role === "admin") throw new Error("管理员账号已存在，新注册的账号将不是管理员");
+  return { id: user.id, username: user.username, role: user.role, password };
 }
 
 export async function adminResetPassword(userId: number, newPassword: string): Promise<void> {
   await requireAdminGate();
   if (newPassword.length < 8) throw new Error("密码至少 8 位");
-  await db.update(users).set({ passwordHash: hashPassword(newPassword) }).where(eq(users.id, userId));
-  // 重置密码后让该用户的所有会话失效
+  await db.update(users).set({ passwordHash: hashPassword(newPassword), mustChangePassword: true }).where(eq(users.id, userId));
+  // 重置密码后让该用户的所有会话失效；下次登录须先改密（M1，Issue #22）
   await db.delete(sessions).where(eq(sessions.userId, userId));
 }
 

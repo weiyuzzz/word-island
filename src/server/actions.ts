@@ -14,6 +14,7 @@ import {
   adminCreateUser,
   adminDeleteUser,
   adminResetPassword,
+  changePassword,
   listUsersForAdmin,
   loginUser,
   registerAndLogin,
@@ -300,12 +301,27 @@ export async function logoutAction() {
   return run(() => destroySession());
 }
 
+/**
+ * 自行改密（Issue #22）：带“须改密”标志的用户首次登录后走这里；普通用户
+ * 也可主动改密。改密成功后标志清除，可正常使用。
+ */
+export async function changePasswordAction(input: { currentPassword: string; newPassword: string }) {
+  const parsed = schemas.changePassword.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => changePassword(parsed.data.currentPassword, parsed.data.newPassword));
+}
+
 // ---------- 后台管理 ----------
 
-export async function adminCreateUserAction(input: { username: string; password: string }) {
+/**
+ * 管理员创建用户（Issue #22）：只传用户名，初始密码由服务端随机生成，
+ * 随本次返回值交给管理员展示一次（data.password），不写日志、不存明文，
+ * 没有再次查询的接口——管理员须当次转交给新用户。
+ */
+export async function adminCreateUserAction(input: { username: string }) {
   const parsed = schemas.adminCreateUser.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  return run(() => adminCreateUser(parsed.data.username, parsed.data.password));
+  return run(() => adminCreateUser(parsed.data.username));
 }
 
 export async function adminResetPasswordAction(userId: number, password: string) {

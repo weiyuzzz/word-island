@@ -23,9 +23,11 @@ export function AdminPanel({
   const confirm = useConfirm();
   const [users, setUsers] = useState(initialUsers);
   const [newName, setNewName] = useState("");
-  const [newPassword, setNewPassword] = useState("");
   const [pwd, setPwd] = useState<Record<number, string>>({});
   const [pending, startTransition] = useTransition();
+  // Issue #22：刚创建账号的随机初始密码，只在这里展示一次——不存库、不写
+  // 日志、没有再次查询的接口；管理员须当次复制转交给新用户，关闭后无法找回。
+  const [createdPassword, setCreatedPassword] = useState<{ username: string; password: string } | null>(null);
 
   const reload = () => {
     router.refresh();
@@ -33,11 +35,11 @@ export function AdminPanel({
 
   const createUser = () => {
     startTransition(async () => {
-      const res = await adminCreateUserAction({ username: newName.trim(), password: newPassword });
+      const res = await adminCreateUserAction({ username: newName.trim() });
       if (!res.ok) return toast({ kind: "error", title: res.error });
+      setCreatedPassword({ username: newName.trim(), password: res.data.password });
       toast({ kind: "success", title: `已创建账号「${newName.trim()}」` });
       setNewName("");
-      setNewPassword("");
       reload();
     });
   };
@@ -83,6 +85,7 @@ export function AdminPanel({
 
       <Card className="p-5">
         <div className="text-sm font-semibold">新建账号</div>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500">初始密码由系统随机生成，创建后只显示一次，请当场复制转交给新用户；新用户首次登录后必须先修改密码才能使用。</p>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <input
             value={newName}
@@ -90,17 +93,32 @@ export function AdminPanel({
             placeholder="用户名（2-20 位字母、数字或中文）"
             className="h-11 flex-1 rounded-2xl border border-slate-200 px-3 text-sm outline-none focus:border-ocean-400"
           />
-          <input
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="初始密码（至少 8 位）"
-            autoComplete="new-password"
-            className="h-11 flex-1 rounded-2xl border border-slate-200 px-3 text-sm outline-none focus:border-ocean-400"
-          />
-          <Button icon={<UserPlus className="h-4 w-4" />} loading={pending} disabled={!newName.trim() || newPassword.length < 8} onClick={createUser}>
-            创建
+          <Button icon={<UserPlus className="h-4 w-4" />} loading={pending} disabled={!newName.trim()} onClick={createUser}>
+            创建并生成初始密码
           </Button>
         </div>
+        {createdPassword && (
+          <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <div className="text-sm font-semibold text-amber-800">「{createdPassword.username}」的初始密码（只显示一次）</div>
+            <div className="mt-2 flex items-center gap-2">
+              <code className="flex-1 select-all rounded-xl bg-white px-3 py-2 font-mono text-base font-bold tracking-wider text-ink">{createdPassword.password}</code>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(createdPassword.password);
+                  toast({ kind: "success", title: "已复制初始密码" });
+                }}
+              >
+                复制
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setCreatedPassword(null)}>
+                我已转交，关闭
+              </Button>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-amber-700">关闭后无法再次查看；如丢失，只能用下方“重置密码”重设一个新密码（重置后该用户首次登录须先修改密码）。</p>
+          </div>
+        )}
       </Card>
 
       <div className="space-y-3">
@@ -112,6 +130,7 @@ export function AdminPanel({
                   {u.username}
                   {u.role === "admin" && <span className="rounded-full bg-sun-100 px-2 py-0.5 text-[10px] font-semibold text-sun-600">管理员</span>}
                   {u.id === currentUserId && <span className="rounded-full bg-ocean-50 px-2 py-0.5 text-[10px] font-semibold text-ocean-600">当前登录</span>}
+                  {u.mustChangePassword && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700">待首次改密</span>}
                 </div>
                 <div className="mt-0.5 text-xs text-slate-400">注册于 {new Date(u.createdAt).toLocaleDateString("zh-CN")}</div>
               </div>

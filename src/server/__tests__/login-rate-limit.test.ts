@@ -211,7 +211,9 @@ describe("密码下限 8 位（#9，产品可见改动）", () => {
   it("注册 / 建号 / 重置密码的 zod schema 与服务端下限一致", () => {
     expect(schemas.register.safeParse({ username: "u1", password: "1234567" }).success).toBe(false);
     expect(schemas.register.safeParse({ username: "u1", password: "12345678" }).success).toBe(true);
-    expect(schemas.adminCreateUser.safeParse({ username: "u1", password: "1234567" }).success).toBe(false);
+    // #22：建号 schema 不再含密码字段（初始密码由服务端随机生成），只校验用户名
+    expect(schemas.adminCreateUser.safeParse({ username: "u" }).success).toBe(false);
+    expect(schemas.adminCreateUser.safeParse({ username: "u1" }).success).toBe(true);
     expect(schemas.adminResetPassword.safeParse({ userId: 1, password: "1234567" }).success).toBe(false);
     expect(schemas.adminResetPassword.safeParse({ userId: 1, password: "12345678" }).success).toBe(true);
     // 登录 schema 不变：只要求非空，不在登录口泄露密码策略

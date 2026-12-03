@@ -23,6 +23,8 @@ const NAV = [
 interface ShellUser {
   username: string;
   role: string;
+  /** Issue #22：带标志的用户站内只允许待在改密页 */
+  mustChangePassword: boolean;
 }
 
 function Logo() {
@@ -45,6 +47,7 @@ export function AppShell({ children, user }: { children: ReactNode; user: ShellU
   const [immersive, setImmersive] = useState(false);
   const [pending, startTransition] = useTransition();
   const ctx = useMemo(() => ({ immersive, setImmersive }), [immersive]);
+  const mustChangePassword = user?.mustChangePassword ?? false;
 
   const logout = () => {
     startTransition(async () => {
@@ -53,6 +56,14 @@ export function AppShell({ children, user }: { children: ReactNode; user: ShellU
       router.refresh();
     });
   };
+
+  useEffect(() => {
+    // Issue #22：客户端路由切换时 RootLayout 不重新跑，带“须改密”标志的
+    // 用户在这里也被钉回改密页；服务端拦截见 RootLayout + currentUserId()。
+    if (mustChangePassword && pathname !== "/change-password") {
+      router.replace("/change-password");
+    }
+  }, [mustChangePassword, pathname, router]);
 
   useEffect(() => {
     if ("serviceWorker" in navigator) {
