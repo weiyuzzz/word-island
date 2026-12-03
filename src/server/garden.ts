@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { wordProgress, words } from "@/db/schema";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte } from "drizzle-orm";
 import type { GardenPlant, GardenStage } from "@/lib/game/model";
 import { STAGE_META, stageOf } from "@/lib/game/garden-meta";
 import { ensureSeeded } from "./player";
@@ -11,13 +11,14 @@ export { STAGE_META, stageOf };
 export async function getGarden(filter: GardenStage | "all" = "all") {
   await ensureSeeded();
   const uid = await currentUserId();
+  // 不再用 LIMIT 截断：花园展示全部已种下的词，counts/total 按全量计算。
+  // 阶段过滤只在 JS 层按 stageOf 做（见下方 plants.filter），SQL 层不做阶段过滤。
   const rows = await db
     .select({ w: words, p: wordProgress })
     .from(wordProgress)
     .innerJoin(words, eq(words.id, wordProgress.wordId))
-    .where(and(eq(wordProgress.userId, uid), gte(wordProgress.correctCount, 1), filter === "all" ? undefined : sql`${wordProgress.status} = ${filter === "bloom" ? "mastered" : wordProgress.status}`))
-    .orderBy(desc(wordProgress.proficiency), desc(wordProgress.correctCount))
-    .limit(300);
+    .where(and(eq(wordProgress.userId, uid), gte(wordProgress.correctCount, 1)))
+    .orderBy(desc(wordProgress.proficiency), desc(wordProgress.correctCount));
 
   const plants: GardenPlant[] = rows.map(({ w, p }) => ({
     id: w.id,

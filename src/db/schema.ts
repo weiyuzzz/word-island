@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   customType,
@@ -234,7 +235,9 @@ export const achievements = pgTable(
 
 // ---------- 探索 / 战斗 / 任务 / 道具 ----------
 
-export const explorations = pgTable("explorations", {
+export const explorations = pgTable(
+  "explorations",
+  {
   id: serial("id").primaryKey(),
   userId: integer("user_id"),
   regionKey: text("region_key").notNull(),
@@ -257,7 +260,15 @@ export const explorations = pgTable("explorations", {
   report: jsonb("report").$type<RunReportWord[]>().notNull().default([]),
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
-});
+  },
+  // #24：每用户同时最多一场进行中的远征（部分唯一索引；userId 为 NULL 的
+  // 遗留行互不冲突）。startExploration 插远征时用 ON CONFLICT DO NOTHING
+  // 兜底，事务内先查 active 仍保留作快速失败路径。
+  // 注意：where 必须用 sql 原生字面量写 'active'——用 eq(t.status, "active")
+  // 时 drizzle-kit 会把值生成为 $1 占位符，migrator 无参执行会报错
+  // （there is no parameter $1）。
+  (t) => [uniqueIndex("explorations_user_active_idx").on(t.userId).where(sql`${t.status} = 'active'`)],
+);
 
 export const explorationEvents = pgTable(
   "exploration_events",
@@ -413,7 +424,9 @@ export const islandRaids = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
   },
-  (t) => [index("island_raids_user_day_idx").on(t.userId, t.day)],
+  // #24：(userId, day) 唯一，每用户每天最多一条保卫战记录；
+  // ensureTodayRaid 并发插入时用 ON CONFLICT DO NOTHING 兜底后重查。
+  (t) => [uniqueIndex("island_raids_user_day_idx").on(t.userId, t.day)],
 );
 
 /** 阅读笔记：表达 / 词组 / 语法 / 长难句，note_key 用于复现归并 */

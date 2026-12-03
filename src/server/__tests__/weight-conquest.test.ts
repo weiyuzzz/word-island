@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db, pool } from "@/db";
 import {
   buildings,
@@ -284,6 +284,9 @@ describe("权重与攻克模型集成（Issue #60，真实数据库）", () => {
 
     /** 直插一场探索事件（绕开 startExploration 的随机抽词），返回事件 key 与题目 */
     async function makeEvent() {
+      // #24：每用户同时最多一场 active 远征（部分唯一索引）。上一个用例的
+      // 远征答完后仍是 active，先清掉再插新的；事件随远征级联删除。
+      await db.delete(explorations).where(and(eq(explorations.userId, uid), eq(explorations.status, "active")));
       const [run] = await db
         .insert(explorations)
         .values({ userId: uid, regionKey: "beach", totalEvents: 1 })
