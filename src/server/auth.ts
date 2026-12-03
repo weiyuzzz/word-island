@@ -94,6 +94,12 @@ export async function createUserAccount(username: string, password: string): Pro
   const name = validateCredentials(username, password);
   await ensureSeeded();
   return db.transaction(async (tx) => {
+    // #20 首注册竞态：count 与 insert 虽在同一事务内，但默认读已提交隔离级别下
+    // 两个并发事务仍可同时读到 count=0，从而都成为管理员。事务级咨询锁
+    // （key 20261203 = Issue #20 立项日期 2026-12-03）把“判定首注册 → 插入
+    // 用户 → 接管遗留数据”整个临界区串行化；锁随事务提交/回滚自动释放，
+    // 只阻塞并发注册，不影响登录等其它操作。
+    await tx.execute(sql`select pg_advisory_xact_lock(20261203)`);
     const [dup] = await tx.select({ id: users.id }).from(users).where(eq(users.username, name));
     if (dup) throw new Error("用户名已被占用");
     const [{ count }] = await tx.select({ count: sql<number>`count(*)::int` }).from(users);
