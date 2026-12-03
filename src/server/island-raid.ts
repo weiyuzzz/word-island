@@ -67,24 +67,35 @@ async function buildWaves(uid: number): Promise<RaidWave[]> {
   return waves;
 }
 
-/** 上岛时惰性确保今日怪物潮存在（胜利/失败后当天不再刷） */
-export async function ensureTodayRaid(uid: number): Promise<RaidSummary | null> {
-  await ensureSeeded();
-  const day = dateKey();
-  const [existing] = await db
+async function findTodayRaid(uid: number, day: string) {
+  const [row] = await db
     .select()
     .from(islandRaids)
     .where(and(eq(islandRaids.userId, uid), eq(islandRaids.day, day)))
     .orderBy(sql`${islandRaids.id} desc`)
     .limit(1);
+  return row ?? null;
+}
+
+/** 上岛时惰性确保今日怪物潮存在（胜利/失败后当天不再刷） */
+export async function ensureTodayRaid(uid: number): Promise<RaidSummary | null> {
+  await ensureSeeded();
+  const day = dateKey();
+  const existing = await findTodayRaid(uid, day);
   if (existing) return toSummary(existing);
   try {
     const waves = await buildWaves(uid);
+    // #24：(userId, day) 唯一索引兜底并发——两调用同时通过上面的存在检查时，
+    // 后插入的一方触发 ON CONFLICT DO NOTHING、returning 为空，重查当日
+    // 记录后返回（与先插入的一方同一条记录），不算错误。
     const [row] = await db
       .insert(islandRaids)
       .values({ userId: uid, day, waves, wavesTotal: waves.length, hearts: 3 })
+      .onConflictDoNothing({ target: [islandRaids.userId, islandRaids.day] })
       .returning();
-    return toSummary(row);
+    if (row) return toSummary(row);
+    const raced = await findTodayRaid(uid, day);
+    return raced ? toSummary(raced) : null;
   } catch (e) {
     console.error("[raid] 生成怪物潮失败", e);
     return null;

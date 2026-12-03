@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { players, reviewLogs, studySessions, wordProgress } from "@/db/schema";
@@ -23,7 +23,8 @@ async function resetDb() {
 
 describe("完整游戏闭环（真实数据库）", () => {
   let testerId = 0;
-  beforeAll(async () => {
+  // #12：每个用例跑在全新数据库上（truncate + 重建种子用户），消除跨用例隐式耦合
+  beforeEach(async () => {
     await resetDb();
     await ensureSeeded();
     const user = await createUserAccount("tester", "test123456");
@@ -171,7 +172,17 @@ Serendipity,,n.,重复,,,
   });
 
   it("纯听写（待复习+新词）全部为听写题；错题复习不计入统计", async () => {
-    // 延续第一个用例的状态：答错了 2 个词，错题池应有这 2 个词
+    // 用例自建数据（#12）：先在一场混合会话里答错 2 个词，造出 2 条错题记录；
+    // 原先这里延续用例 1 的状态（注释写明），单独运行必失败。
+    const setup = await createSession({ deckId: null, kind: "mixed", size: 5 });
+    const [setupStored] = await db.select().from(studySessions).where(eq(studySessions.id, setup.id));
+    for (let i = 0; i < 2; i++) {
+      const q = setupStored.questions[i];
+      const wrong = q.options?.find((o) => o !== q.correct) ?? "zzz-nope";
+      const res = await submitAnswer({ sessionId: setup.id, index: i, answer: wrong, responseMs: 1000, usedHint: false });
+      expect(res.correct).toBe(false);
+    }
+
     const totals = await countDue(null);
     expect(totals.wrong).toBe(2);
 
