@@ -23,6 +23,11 @@ const HL_DOT: Record<string, string> = { sun: "bg-sun-400", leaf: "bg-leaf-400",
 
 const SOURCE_NAME: Record<string, string> = { conversation: "The Conversation", guardian: "The Guardian", bbc: "BBC News", manual: "手动导入" };
 
+// 阅读进度同步：服务端单次最多接受 30 秒（zod saveProgress 与 SQL saveProgress 双重钳制），
+// 因此 backlog 超过 30 秒时必须分片发送，不能单次发大值，也不能丢弃超出的部分（#19）。
+const FLUSH_CHUNK_SECONDS = 30;
+const FLUSH_RETRY_DELAY_MS = 3000;
+
 export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEnabled: boolean }) {
   const router = useRouter();
   const toast = useToast();
@@ -47,6 +52,8 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
   const paragraphRefs = useRef<(HTMLParagraphElement | null)[]>([]);
   const secondsRef = useRef(0);
   const unsentRef = useRef(0);
+  const flushingRef = useRef(false);
+  const [syncFailed, setSyncFailed] = useState(false);
   const finishedRef = useRef(initial.deliveryStatus === "finished");
   const [busy, setBusy] = useState(false);
 
@@ -90,21 +97,53 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
   }, [setCurrent, paragraphs.length]);
 
   // 周期性保存进度（15s 一次）
+  // 分片发送 unsent 的全部秒数（每片 ≤30 秒，成功才扣减）；某片失败时延迟 3 秒重试一次，
+  // 两次都失败则保留剩余秒数（留待下次 flush）并显示轻量同步失败提示。
+  // 定时器与重试用 flushingRef 防重入；卸载时传 { allowRetry: false }，尽力发一次，不等重试。
   useEffect(() => {
-    const flush = () => {
-      if (!initial.deliveryId || finishedRef.current) return;
-      const add = Math.min(30, unsentRef.current);
-      if (add <= 0) return;
-      unsentRef.current = 0;
-      void saveReadingProgressAction({ deliveryId: initial.deliveryId, paragraphIndex: currentRef.current, addSeconds: add });
+    if (!initial.deliveryId) return;
+    const deliveryId = initial.deliveryId;
+
+    const sendChunk = async (add: number): Promise<boolean> => {
+      try {
+        const res = await saveReadingProgressAction({ deliveryId, paragraphIndex: currentRef.current, addSeconds: add });
+        return res.ok;
+      } catch {
+        // saveReadingProgressAction 正常返回 { ok: false }；此处兜底传输层抛错。
+        return false;
+      }
     };
-    const t = setInterval(flush, 15000);
-    const onHide = () => flush();
+
+    const flush = async (opts?: { allowRetry?: boolean }) => {
+      if (finishedRef.current || flushingRef.current || unsentRef.current <= 0) return;
+      flushingRef.current = true;
+      try {
+        while (unsentRef.current > 0) {
+          const add = Math.min(FLUSH_CHUNK_SECONDS, unsentRef.current);
+          let ok = await sendChunk(add);
+          if (!ok && opts?.allowRetry !== false) {
+            await new Promise((resolve) => setTimeout(resolve, FLUSH_RETRY_DELAY_MS));
+            ok = await sendChunk(add);
+          }
+          if (!ok) {
+            setSyncFailed(true);
+            return;
+          }
+          unsentRef.current -= add;
+        }
+        setSyncFailed(false);
+      } finally {
+        flushingRef.current = false;
+      }
+    };
+
+    const t = setInterval(() => void flush(), 15000);
+    const onHide = () => void flush();
     document.addEventListener("visibilitychange", onHide);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", onHide);
-      flush();
+      void flush({ allowRetry: false });
     };
   }, [initial.deliveryId]);
 
@@ -369,6 +408,7 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
           <Pill tone="slate">{article.topic}</Pill>
           <span>{article.wordCount} 词 · 约 {Math.max(1, Math.round(article.wordCount / 220))} 分钟</span>
           {status === "finished" && <Pill tone="leaf"><CheckCircle2 className="h-3 w-3" /> 已读完</Pill>}
+          {syncFailed && <span className="text-coral-600">阅读进度同步失败，将在下次保存时重试</span>}
           {article.url && (
             <a href={article.url} target="_blank" rel="noreferrer" className="text-ocean-600 hover:underline">
               原文 ↗
