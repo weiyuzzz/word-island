@@ -93,8 +93,8 @@ describe("存量库迁移收敛（Issue #1）", () => {
     expect(legacy.readingSeconds).toBe(0);
 
     const applied = await db.execute<{ hash: string }>(sql`select hash from drizzle.__drizzle_migrations`);
-    // 0000 + 0001 + #60 新增的 0002（权重字段）+ #10 新增的 0003（管理员验证标志）+ #24 新增的 0004（并发唯一约束）
-    expect(applied.rows.length).toBe(5);
+    // 0000 + 0001 + #60 新增的 0002（权重字段）+ #10 新增的 0003（管理员验证标志）+ #24 新增的 0004（并发唯一约束）+ #22 新增的 0005（须改密标志）
+    expect(applied.rows.length).toBe(6);
   });
 
   it("旧自动命名外键已被 drizzle 命名外键取代", async () => {

@@ -39,6 +39,9 @@ export const users = pgTable("users", {
   username: text("username").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
   role: text("role").notNull().default("user"), // admin | user
+  // Issue #22：管理员创建账号时置位，用户首次登录后必须先改密才能正常使用；
+  // 自行注册的账号不置位；迁移默认值 false，存量用户不受影响。
+  mustChangePassword: boolean("must_change_password").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

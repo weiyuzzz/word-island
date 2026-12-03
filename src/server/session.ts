@@ -36,6 +36,8 @@ export interface SessionUser {
   id: number;
   username: string;
   role: string;
+  /** Issue #22：管理员创建的账号首次登录后须先改密 */
+  mustChangePassword: boolean;
 }
 
 export async function createSession(userId: number): Promise<void> {
@@ -118,7 +120,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     const token = await currentSessionToken();
     if (!token) return null;
     const [row] = await db
-      .select({ id: users.id, username: users.username, role: users.role })
+      .select({ id: users.id, username: users.username, role: users.role, mustChangePassword: users.mustChangePassword })
       .from(sessions)
       .innerJoin(users, eq(users.id, sessions.userId))
       .where(and(eq(sessions.token, token), gt(sessions.expiresAt, new Date())))
@@ -145,11 +147,28 @@ export function __setSessionTokenForTest(token: string | null): void {
   testSessionToken = token;
 }
 
-/** 服务端模块统一从这里取当前用户；未登录抛错（页面组件上层先做重定向） */
-export async function currentUserId(): Promise<number> {
-  if (testUserId != null) return testUserId;
+/**
+ * 服务端模块统一从这里取当前用户；未登录抛错（页面组件上层先做重定向）。
+ * Issue #22：带 mustChangePassword 标志的用户，在改密前调任何关键操作都
+ * 会在这里被拦（“请先修改初始密码”）；只有改密接口本身用
+ * allowPendingPasswordChange: true 绕过——改密要靠它认出当前用户。
+ * 登出与改密页渲染不走这里，不受影响。
+ */
+export async function currentUserId(opts: { allowPendingPasswordChange?: boolean } = {}): Promise<number> {
+  if (testUserId != null) {
+    if (!opts.allowPendingPasswordChange) {
+      const [row] = await db
+        .select({ mustChangePassword: users.mustChangePassword })
+        .from(users)
+        .where(eq(users.id, testUserId))
+        .limit(1);
+      if (row?.mustChangePassword) throw new Error("请先修改初始密码");
+    }
+    return testUserId;
+  }
   const user = await getSessionUser();
   if (!user) throw new Error("未登录，请先登录");
+  if (!opts.allowPendingPasswordChange && user.mustChangePassword) throw new Error("请先修改初始密码");
   return user.id;
 }
 

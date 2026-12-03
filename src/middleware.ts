@@ -9,8 +9,12 @@ const PUBLIC_PREFIXES = ["/login", "/api/health"];
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  // Issue #22：把当前路径透传给 RootLayout（服务端组件读不到 pathname），
+  // 让带“须改密”标志的用户在服务端就被钉到 /change-password。
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set("x-pathname", pathname);
   if (PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
-    return NextResponse.next();
+    return NextResponse.next({ request: { headers: requestHeaders } });
   }
   const token = req.cookies.get("wi_session")?.value;
   if (!token) {
@@ -19,7 +23,7 @@ export function middleware(req: NextRequest) {
     url.search = "";
     return NextResponse.redirect(url);
   }
-  return NextResponse.next();
+  return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
 export const config = {

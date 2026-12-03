@@ -99,8 +99,12 @@ export const schemas = {
     password: z.string().min(8).max(64),
   }),
   adminCreateUser: z.object({
+    // Issue #22：初始密码由服务端随机生成，不再接受管理员自填
     username: z.string().trim().min(2).max(20),
-    password: z.string().min(8).max(64),
+  }),
+  changePassword: z.object({
+    currentPassword: z.string().min(1).max(64),
+    newPassword: z.string().min(8).max(64),
   }),
   adminResetPassword: z.object({
     userId: z.number().int().positive(),
@@ -202,6 +206,10 @@ function isKnownError(e: unknown): boolean {
     msg.includes("用户名或密码错误") ||
     msg.includes("需要管理员权限") ||
     msg.includes("未登录") ||
+    // #22：须改密拦截要原样透传，客户端据此跳改密页
+    msg.includes("请先修改初始密码") ||
+    msg.includes("当前密码不正确") ||
+    msg.includes("新密码不能与当前密码相同") ||
     // #3：鉴权与限流错误要原样透传，客户端据此区分 401/429 做处理
     msg.includes("请求过于频繁") ||
     msg.includes("今日 AI 解析次数已用完") ||

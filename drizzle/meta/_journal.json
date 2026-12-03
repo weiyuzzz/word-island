@@ -36,6 +36,13 @@
       "when": 1796260537838,
       "tag": "0004_keen_crusher_hogan",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796290897947,
+      "tag": "0005_talented_sleepwalker",
+      "breakpoints": true
     }
   ]
 }

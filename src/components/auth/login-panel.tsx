@@ -27,6 +27,12 @@ export function LoginPanel() {
         setError(res.error);
         return;
       }
+      // Issue #22：管理员创建的账号首次登录必须先改密
+      if (mode === "login" && res.data.mustChangePassword) {
+        router.replace("/change-password");
+        router.refresh();
+        return;
+      }
       router.replace("/");
       router.refresh();
     });
