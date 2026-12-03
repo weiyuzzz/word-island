@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { explorationEvents, explorations, inventory, users, wordProgress, words } from "@/db/schema";
@@ -20,7 +20,8 @@ async function resetDb() {
 }
 
 describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
-  beforeAll(async () => {
+  // #12：每个用例跑在全新数据库上（truncate + 重建种子用户），消除跨用例隐式耦合
+  beforeEach(async () => {
     await resetDb();
     await ensureSeeded();
     const user = await createUserAccount("tester", "test123456");
@@ -33,6 +34,31 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
     await resetDb();
     await pool.end();
   });
+
+  /** 沙滩远征开局并答对第一题，返回该事件行（供需要“已有一次作答”的用例自建数据，#12） */
+  async function startBeachAndAnswerFirst(): Promise<{ eventKey: string; payload: EventPayload }> {
+    const run = await startExploration("beach", false);
+    const [row] = await db.select().from(explorationEvents).where(eq(explorationEvents.explorationId, run.id)).orderBy(explorationEvents.id).limit(1);
+    const payload = row.payload as EventPayload;
+    await resolveEvent({ eventKey: row.eventKey, questionIndex: 0, answer: payload.questions[0].correct, responseMs: 1200 });
+    return { eventKey: row.eventKey, payload };
+  }
+
+  /** 完整跑完一场沙滩远征（全部答对并结算），供需要“探索进度 / 任务解锁”的用例自建数据（#12） */
+  async function completeBeachExploration(): Promise<void> {
+    const run = await startExploration("beach", false);
+    const rows = await db.select().from(explorationEvents).where(eq(explorationEvents.explorationId, run.id));
+    const byKey = new Map(rows.map((r) => [r.eventKey, r]));
+    const events = [...run.events].sort((a, b) => a.order - b.order);
+    for (const ev of events) {
+      const row = byKey.get(ev.eventKey)!;
+      const payload = row.payload as EventPayload;
+      for (let i = 0; i < payload.questions.length; i++) {
+        await resolveEvent({ eventKey: ev.eventKey, questionIndex: i, answer: payload.questions[i].correct, responseMs: 1200 });
+      }
+    }
+    await finishExploration(run.id);
+  }
 
   it("区域解锁、探索生成、答题战斗与防重复发奖", async () => {
     const map = await getMapState();
@@ -94,16 +120,20 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
   });
 
   it("重复提交同一题不重复发奖", async () => {
-    const [row] = await db.select().from(explorationEvents).orderBy(explorationEvents.id).limit(1);
-    const payload = row.payload as EventPayload;
+    // 用例自建数据（#12）：先开一场沙滩远征并答对第一题，再重复提交同一题；
+    // 原先这里直接读用例 1 留下的远征事件，单独运行必失败。
+    const { eventKey, payload } = await startBeachAndAnswerFirst();
     const before = (await getMapState()).player.coins;
-    const res = await resolveEvent({ eventKey: row.eventKey, questionIndex: 0, answer: payload.questions[0].correct, responseMs: 500 });
+    const res = await resolveEvent({ eventKey, questionIndex: 0, answer: payload.questions[0].correct, responseMs: 500 });
     expect(res.alreadyAnswered).toBe(true);
     expect(res.reward.coins).toBe(0);
     expect((await getMapState()).player.coins).toBe(before);
   });
 
   it("NPC 任务解锁、进度与一次性领取", async () => {
+    // 用例自建数据（#12）：先完整跑完一场沙滩远征，解锁 NPC 任务并攒够可领取进度；
+    // 原先这里依赖用例 1 的远征进度，单独运行无任何任务可领。
+    await completeBeachExploration();
     const quests = await getQuestViews();
     const unlocked = quests.filter((q) => q.unlocked);
     expect(unlocked.length).toBeGreaterThan(0);
@@ -148,6 +178,9 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
   });
 
   it("探索答题会写入间隔复习记录", async () => {
+    // 用例自建数据（#12）：先在沙滩远征里答对一题，写出间隔复习记录；
+    // 原先这里直接读用例 1 留下的 wordProgress 行，单独运行必失败。
+    await startBeachAndAnswerFirst();
     const [p] = await db.select().from(wordProgress).limit(1);
     expect(p).toBeTruthy();
     expect(p.nextReviewAt).toBeTruthy();
