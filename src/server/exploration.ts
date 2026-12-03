@@ -396,8 +396,11 @@ export async function startExploration(regionKey: string, useTea = false): Promi
 
   // #6：扣茶、生成事件、插远征与事件必须在同一事务内。生成失败（词池 <4、
   // loadPool/buildChallenge/insert 任一失败）时事务回滚，茶不扣、无远征产生。
-  // 注意：仅事务化不能阻止两次并发开始都通过 active 检查（无唯一约束，
-  // 见 #24）；并发去重依赖 #24 的唯一约束。
+  // #24：并发去重靠 explorations 上的部分唯一索引
+  // explorations_user_active_idx（userId，where status='active'）：两事务
+  // 并发开始时都通过上面的 active 检查，后插入的一方触发
+  // ON CONFLICT DO NOTHING、returning 为空，这里抛与先查到 active 时
+  // 相同的错误，事务回滚（茶不扣）。
   const runId = await db.transaction(async (tx) => {
     const [active] = await tx.select({ id: explorations.id }).from(explorations).where(and(eq(explorations.userId, uid), eq(explorations.status, "active")));
     if (active) throw new Error("还有一场探索正在进行，请先完成或撤退");
@@ -419,7 +422,9 @@ export async function startExploration(regionKey: string, useTea = false): Promi
     const [run] = await tx
       .insert(explorations)
       .values({ userId: uid, regionKey, totalEvents: payloads.length, hearts: maxHearts, maxHearts })
+      .onConflictDoNothing({ target: explorations.userId, where: sql`${explorations.status} = 'active'` })
       .returning();
+    if (!run) throw new Error("还有一场探索正在进行，请先完成或撤退");
 
     const rows = payloads.map((payload, i) => ({
       explorationId: run.id,
