@@ -7,7 +7,7 @@ import type { AnswerResult, ClientQuestion, ClientSession, SessionSummary } from
 import { MODE_META, STATUS_META } from "@/lib/game/srs";
 import { cn, findWordInSentence, formatRelativeTime } from "@/lib/utils";
 import { initialStudyProgress, type StudyProgress } from "@/lib/study-resume";
-import { answerAction, finishSessionAction, selfAssessAction } from "@/server/actions";
+import { answerAction, finishSessionAction, selfAssessAction, setFamiliarityAction } from "@/server/actions";
 import { Button, Card, CoinIcon, FamiliarityTag, Pill, ProgressBar, Ring, STATUS_TONE, SpeakButton, speak, useImmersive, useToast } from "../ui";
 import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 
@@ -50,6 +50,87 @@ const ASSESS_OPTIONS: { grade: "familiar" | "ok" | "forgotten"; label: string; c
   { grade: "ok", label: "一般", cls: "border-slate-200 text-slate-600 hover:bg-slate-50" },
   { grade: "forgotten", label: "遗忘", cls: "border-coral-300 text-coral-600 hover:bg-coral-50" },
 ];
+
+// ---------- 熟悉程度选择（Issue #98）：与上面的主观反馈不是一回事 ----------
+// 自评 familiar 是“答题后加分”（熟练度 +15、间隔上移一档，词仍在复习队列）；
+// 这里的“熟悉”是硬退出：known=true，词永久退出全部复习队列，可在统计页恢复。
+// “一般 / 陌生”都是明确留在队列（两者对复习计划的影响相同：继续按计划复习）。
+// 样式复用自评行，但文案点明“熟悉 = 不再复习”，避免两种“熟悉”混淆。
+
+const FAM_PREF_KEY = "word-island:familiarity-off";
+
+function getFamPref(): boolean {
+  try {
+    return localStorage.getItem(FAM_PREF_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function subscribeFamPref(onChange: () => void): () => void {
+  window.addEventListener("wi-familiarity-pref", onChange);
+  return () => window.removeEventListener("wi-familiarity-pref", onChange);
+}
+
+function setFamPref(off: boolean) {
+  try {
+    localStorage.setItem(FAM_PREF_KEY, off ? "1" : "0");
+  } catch {}
+  window.dispatchEvent(new Event("wi-familiarity-pref"));
+}
+
+const FAMILIARITY_OPTIONS: { familiarity: "familiar" | "ok" | "stranger"; label: string; cls: string }[] = [
+  { familiarity: "familiar", label: "熟悉", cls: "border-leaf-300 text-leaf-700 hover:bg-leaf-50" },
+  { familiarity: "ok", label: "一般", cls: "border-slate-200 text-slate-600 hover:bg-slate-50" },
+  { familiarity: "stranger", label: "陌生", cls: "border-coral-300 text-coral-600 hover:bg-coral-50" },
+];
+
+/** 答题后的熟悉程度选择：熟悉 = 不再复习（可在统计页恢复）；一般 / 陌生 = 继续按计划复习 */
+function FamiliarityRow({ wordId, onDone }: { wordId: number; onDone: () => void }) {
+  const toast = useToast();
+  const [pending, startTransition] = useTransition();
+  const send = (familiarity: "familiar" | "ok" | "stranger", label: string) => {
+    startTransition(async () => {
+      const res = await setFamiliarityAction({ wordId, familiarity });
+      if (!res.ok) return toast({ kind: "error", title: res.error });
+      if (familiarity === "familiar") {
+        toast({ kind: "success", title: "已标记「熟悉」", description: "这个词不再安排复习，可在统计页恢复" });
+      } else {
+        toast({ kind: "success", title: `已标记「${label}」`, description: "继续按计划复习" });
+      }
+      onDone();
+    });
+  };
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-50 px-3.5 py-2.5">
+      <span className="text-xs text-slate-500">熟悉程度？<span className="hidden sm:inline">（熟悉 = 不再复习，可在统计页恢复）</span></span>
+      <span className="flex items-center gap-1.5">
+        {FAMILIARITY_OPTIONS.map((o) => (
+          <button
+            key={o.familiarity}
+            type="button"
+            disabled={pending}
+            onClick={() => send(o.familiarity, o.label)}
+            className={cn("rounded-full border-2 px-3 py-1 text-xs font-semibold transition disabled:opacity-50", o.cls)}
+          >
+            {o.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => {
+            setFamPref(true);
+            toast({ kind: "info", title: "已关闭熟悉程度选择", description: "答题后将不再询问熟悉程度" });
+            onDone();
+          }}
+          className="ml-1 rounded-full px-2 py-1 text-xs text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+        >
+          不再提示
+        </button>
+      </span>
+    </div>
+  );
+}
 
 /** 答题后的主观反馈行：影响后续复习计划；不评价则保持原计划 */
 function SelfAssessRow({ wordId, onDone, onNext }: { wordId: number; onDone: () => void; onNext?: () => void }) {
@@ -354,10 +435,14 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
   const [dictIndex, setDictIndex] = useState(restored.dictIndex);
   /** 主观反馈：本题已评过（每题只评一次） */
   const [assessedIndex, setAssessedIndex] = useState<number | null>(restored.assessedIndex);
+  /** 熟悉程度（Issue #98）：本题已标过（每题只标一次） */
+  const [familiarityIndex, setFamiliarityIndex] = useState<number | null>(restored.familiarityIndex ?? null);
   const startRef = useRef<number>(0);
   const inputRef = useRef<HTMLInputElement>(null);
   /** 「不再提示」偏好（localStorage 持久化） */
   const assessOff = useSyncExternalStore(subscribeAssessPref, getAssessPref, () => false);
+  /** 熟悉程度「不再提示」偏好（Issue #98，与自评偏好独立） */
+  const famOff = useSyncExternalStore(subscribeFamPref, getFamPref, () => false);
 
   // 答题进度上报：任一关键状态变化即通知外层写入 sessionStorage，实现切页后断点恢复。
   // 用 ref 保存回调，避免内联函数变化导致 effect 频繁重跑。
@@ -381,8 +466,9 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
       dictLocalWrong,
       dictIndex,
       assessedIndex,
+      familiarityIndex,
     });
-  }, [index, phase, chosen, typed, usedHint, result, summary, earned, sessionStreak, dictTyped, dictAttempt, dictLocalWrong, dictIndex, assessedIndex]);
+  }, [index, phase, chosen, typed, usedHint, result, summary, earned, sessionStreak, dictTyped, dictAttempt, dictLocalWrong, dictIndex, assessedIndex, familiarityIndex]);
 
   const q = session.questions[index];
   const total = session.total;
@@ -478,18 +564,22 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
   // 纯拼写（听写）例外：拼完后显示完整单词详情，按键或点「继续」再进入下一题；
   // 其他模式答错也保留完整反馈供复习；
   // 主观反馈开启且本题未评价时暂停自动前进，等用户选择（或点「不再提示」）；
+  // 熟悉程度（Issue #98）同理：未选完也暂停，“一般”即跳过；
   // 错题练习不计统计，也就不应修改复习计划，隐藏主观反馈
   // 重复提交时 correct 是首次作答的存储值；听写重试拼对另由 retryCorrect 标明。
   // 展示层把两者合并为“本次作答是否拼对”，避免重试拼对后没有正确反馈。
   const displayCorrect = result != null && (result.correct || result.retryCorrect === true);
   const showAssess = !assessOff && !practiceOnly && result != null && !result.alreadyAnswered && assessedIndex !== index && phase === "feedback";
+  // 熟悉程度（Issue #98）：与自评行并列出现；答对自动前进时同样等用户选完（点“一般”
+  // 即跳过——留在队列不改计划），答错 / 听写反馈本就停住等用户点“继续”，时间充裕
+  const showFamiliarity = !famOff && !practiceOnly && result != null && !result.alreadyAnswered && familiarityIndex !== index && phase === "feedback";
   useEffect(() => {
     if (phase !== "feedback" || !result || q?.mode === "dictation") return;
     if (!result.correct && !result.alreadyAnswered) return;
-    if (showAssess) return;
+    if (showAssess || showFamiliarity) return;
     const t = setTimeout(next, 1100);
     return () => clearTimeout(t);
-  }, [phase, result, next, q?.mode, showAssess]);
+  }, [phase, result, next, q?.mode, showAssess, showFamiliarity]);
 
   // 纯拼写：提交当前输入。第 1 遍交给服务端判定并记入 SRS；之后的尝试先在
   // 本地比对，只有拼对才提交（服务端判重不重复发奖，但会按实际作答返回 correct）
@@ -827,9 +917,10 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
               )}
             </span>
           </Card>
-          {showAssess ? (
-            <div className="mt-2">
-              <SelfAssessRow wordId={result.word.id} onDone={() => setAssessedIndex(index)} onNext={next} />
+          {showAssess || showFamiliarity ? (
+            <div className="mt-2 space-y-2">
+              {showAssess && <SelfAssessRow wordId={result.word.id} onDone={() => setAssessedIndex(index)} onNext={next} />}
+              {showFamiliarity && <FamiliarityRow wordId={result.word.id} onDone={() => setFamiliarityIndex(index)} />}
             </div>
           ) : (
             <p className="mt-2 text-center text-xs text-slate-400">正在进入下一题…</p>
@@ -900,6 +991,11 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
           {showAssess && (
             <div className="mt-3">
               <SelfAssessRow wordId={result.word.id} onDone={() => setAssessedIndex(index)} />
+            </div>
+          )}
+          {showFamiliarity && (
+            <div className="mt-3">
+              <FamiliarityRow wordId={result.word.id} onDone={() => setFamiliarityIndex(index)} />
             </div>
           )}
           <Button size="lg" className="mt-3 w-full" loading={pending} onClick={next} icon={index + 1 >= total ? <Trophy className="h-5 w-5" /> : <ArrowRight className="h-5 w-5" />}>

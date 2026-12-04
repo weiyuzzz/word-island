@@ -173,6 +173,13 @@ export const schemas = {
     wordId: z.number().int().positive(),
     grade: z.enum(["familiar", "ok", "forgotten"]),
   }),
+  // 熟悉程度选择（Issue #98）：与 selfAssess 的 SelfGrade 是两套语义，
+  // familiar 在这里是硬退出（known=true），不是熟练度 +15 的自评加分
+  setFamiliarity: z.object({
+    wordId: z.number().int().positive(),
+    familiarity: z.enum(["familiar", "ok", "stranger"]),
+  }),
+  restoreKnownWord: z.number().int().positive(),
   restoreBuiltinDeck: z.string().trim().min(1).max(40),
 };
 

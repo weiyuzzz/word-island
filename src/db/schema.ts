@@ -165,6 +165,11 @@ export const wordProgress = pgTable(
     spellStreak: integer("spell_streak").notNull().default(0),
     reviewStreak: integer("review_streak").notNull().default(0),
     conquered: boolean("conquered").notNull().default(false),
+    // 熟悉程度（Issue #98）：known=true 的词永久退出全部复习队列——
+    // 与 #60 的 conquered 不同：conquered 是连对 5 次后 21 天再复查一次，
+    // known 是直接出局（复习抽样、错词池、待复习计数全部排除），
+    // 权重与攻克模型字段一律不动；统计页“恢复复习”可把 known 复位。
+    known: boolean("known").notNull().default(false),
     lapses: integer("lapses").notNull().default(0),
     intervalMinutes: integer("interval_minutes").notNull().default(0),
     lastReviewedAt: timestamp("last_reviewed_at", { withTimezone: true }),

@@ -147,7 +147,7 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
     .select({ w: words, p: wordProgress })
     .from(words)
     .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(deckFilter, ne(wordProgress.status, "new"), lte(wordProgress.nextReviewAt, now)))
+    .where(and(deckFilter, ne(wordProgress.status, "new"), eq(wordProgress.known, false), lte(wordProgress.nextReviewAt, now)))
     .orderBy(asc(wordProgress.nextReviewAt))
     .limit(size);
 
@@ -155,7 +155,7 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
     .select({ w: words, p: wordProgress })
     .from(words)
     .leftJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(deckFilter, or(isNull(wordProgress.id), eq(wordProgress.status, "new"))))
+    .where(and(deckFilter, or(isNull(wordProgress.id), and(eq(wordProgress.status, "new"), eq(wordProgress.known, false)))))
     .orderBy(asc(words.difficulty), asc(words.id))
     .limit(size);
 
@@ -164,7 +164,8 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
   const fresh = freshRows.map((r) => ({ w: r.w, status: "new" as WordStatus, proficiency: r.p?.proficiency ?? 0 }));
 
   // 错题复习：从答错过（wrongCount > 0）的词里按「权重 w × 随机权重」抽取（Issue #60），
-  // 高频错词更容易被抽中，但每次组合都不一样；已攻克且未到复查期的词不参与抽样
+  // 高频错词更容易被抽中，但每次组合都不一样；已攻克且未到复查期的词不参与抽样；
+  // 已标熟悉（known，Issue #98）的词永久退出错词池，不参与抽样
   if (input.kind === "wrong" || input.kind === "wrong_dictation") {
     const wrongRows = await db
       .select({ w: words, p: wordProgress })
@@ -173,6 +174,7 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
       .where(
         and(
           deckFilter,
+          eq(wordProgress.known, false),
           gt(wordProgress.wrongCount, 0),
           or(eq(wordProgress.conquered, false), isNull(wordProgress.nextReviewAt), lte(wordProgress.nextReviewAt, now)),
         ),
@@ -217,6 +219,7 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
           and(
             deckFilter,
             ne(wordProgress.status, "new"),
+            eq(wordProgress.known, false),
             gt(wordProgress.nextReviewAt, now),
             excluded.length ? sql`${words.id} not in (${sql.join(excluded.map((id) => sql`${id}`), sql`, `)})` : undefined,
           ),
@@ -322,7 +325,9 @@ export async function submitAnswer(input: SubmitAnswerInput): Promise<AnswerResu
     const correct = isCorrect(q, input.answer);
     const responseMs = Math.max(0, Math.min(10 * 60_000, Math.round(input.responseMs || 0)));
     // 错题复习是纯练习：不更新 SRS、不发奖、不计入任何统计（权重模型也不推进）
-    const practiceOnly = session.kind === "wrong" || session.kind === "wrong_dictation";
+    // 已标熟悉（known，Issue #98）的词同理：陈旧会话里残留的已知词作答也不更新
+    // SRS、不发奖、不复活进错词池——known 标志只由 setFamiliarity / 恢复复习改动
+    const practiceOnly = session.kind === "wrong" || session.kind === "wrong_dictation" || existing?.known === true;
     const quality = gradeAnswer(correct, q.mode, responseMs, input.usedHint);
     const srsNext = practiceOnly ? prev : applyReview(prev, q.mode, quality, now);
     // 高频错词权重与攻克模型（Issue #60）：只在普通作答会话中推进；
@@ -564,17 +569,17 @@ export async function countDue(deckId: number | null = null): Promise<{ due: num
     .select({ count: sql<number>`count(*)::int` })
     .from(words)
     .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(deckFilter, ne(wordProgress.status, "new"), lte(wordProgress.nextReviewAt, new Date())));
+    .where(and(deckFilter, ne(wordProgress.status, "new"), eq(wordProgress.known, false), lte(wordProgress.nextReviewAt, new Date())));
   const [freshRow] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(words)
     .leftJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(deckFilter, or(isNull(wordProgress.id), eq(wordProgress.status, "new"))));
+    .where(and(deckFilter, or(isNull(wordProgress.id), and(eq(wordProgress.status, "new"), eq(wordProgress.known, false)))));
   const [wrongRow] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(words)
     .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(deckFilter, gt(wordProgress.wrongCount, 0)));
+    .where(and(deckFilter, eq(wordProgress.known, false), gt(wordProgress.wrongCount, 0)));
   return { due: dueRow?.count ?? 0, fresh: freshRow?.count ?? 0, wrong: wrongRow?.count ?? 0 };
 }
 
@@ -616,6 +621,12 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
       .where(and(eq(wordProgress.wordId, wordId), eq(wordProgress.userId, uid)))
       .for("update");
     if (!p) return null;
+    // 已标熟悉（known，Issue #98）的词已永久退出复习：自评不再改动它的复习计划，
+    // 恢复复习请走统计页（restoreKnownWord），避免两种“熟悉”语义互相覆盖。
+    if (p.known) {
+      const prev = toState(p);
+      return { status: prev.status, proficiency: prev.proficiency, nextReviewAt: prev.nextReviewAt?.toISOString() ?? null };
+    }
     const prev = toState(p);
     if (grade === "ok") {
       return { status: prev.status, proficiency: prev.proficiency, nextReviewAt: prev.nextReviewAt?.toISOString() ?? null };
@@ -670,5 +681,67 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
       })
       .where(eq(wordProgress.id, p.id));
     return { status: next.status, proficiency: next.proficiency, nextReviewAt: next.nextReviewAt?.toISOString() ?? null };
+  });
+}
+
+// ---------- 熟悉程度选择：熟悉 / 一般 / 陌生（Issue #98） ----------
+
+/**
+ * 与 selfAssess 的 SelfGrade familiar/ok/forgotten 是两套语义，不要混用：
+ * - SelfGrade familiar（答题后自评）：熟练度 +15、间隔上移一档的“加分”，词仍在复习队列里。
+ * - 本函数的 familiar（熟悉程度选择）：硬退出——wordProgress.known=true，词永久退出
+ *   全部复习队列（复习抽样、错词池、待复习计数，见 createSession / countDue），
+ *   且不碰熟练度、间隔、权重与攻克模型字段（#60 模型原样不动）。
+ * - ok / stranger：明确留在队列——仅把 known 复位为 false，不另外持久化区分
+ *   “一般”和“陌生”（两者对复习计划的影响相同：继续按计划复习）。
+ * 新词（无进度行）标熟悉时会新建一行 status="new"、known=true 的进度；
+ * ok / stranger 对无进度行的词是 no-op。
+ */
+export type WordFamiliarity = "familiar" | "ok" | "stranger";
+
+export async function setFamiliarity(wordId: number, familiarity: WordFamiliarity): Promise<{ known: boolean }> {
+  const uid = await currentUserId();
+  return db.transaction(async (tx) => {
+    const [word] = await tx.select().from(words).where(and(eq(words.id, wordId), eq(words.userId, uid)));
+    if (!word) throw new Error("单词已被删除");
+    const [existing] = await tx
+      .select()
+      .from(wordProgress)
+      .where(and(eq(wordProgress.wordId, wordId), eq(wordProgress.userId, uid)))
+      .for("update");
+    if (familiarity === "familiar") {
+      if (existing) {
+        await tx.update(wordProgress).set({ known: true }).where(eq(wordProgress.id, existing.id));
+      } else {
+        await tx.insert(wordProgress).values({ userId: uid, wordId, known: true });
+      }
+      return { known: true };
+    }
+    if (existing?.known) {
+      await tx.update(wordProgress).set({ known: false }).where(eq(wordProgress.id, existing.id));
+    }
+    return { known: false };
+  });
+}
+
+/**
+ * 统计页“恢复复习”（Issue #98 可反悔）：只把 known 复位为 false，
+ * 熟练度、间隔、权重与攻克状态原样保留，词按原有 nextReviewAt 回到队列
+ * （已过期则立即待复习；新词回到新词队列）。无进度行或未标熟悉时返回 false。
+ */
+export async function restoreKnownWord(wordId: number): Promise<boolean> {
+  const uid = await currentUserId();
+  return db.transaction(async (tx) => {
+    const [p] = await tx
+      .select()
+      .from(wordProgress)
+      .where(and(eq(wordProgress.wordId, wordId), eq(wordProgress.userId, uid)))
+      .for("update");
+    if (!p || !p.known) return false;
+    // 极少数行的 nextReviewAt 为空（如只建行未答题）且状态非 new：给一个立即到期的
+    // 时间点，避免恢复后永远排不上复习；正常行（nextReviewAt 已有值）原样保留。
+    const nextReviewAt = p.status !== "new" && !p.nextReviewAt ? new Date() : p.nextReviewAt;
+    await tx.update(wordProgress).set({ known: false, nextReviewAt }).where(eq(wordProgress.id, p.id));
+    return true;
   });
 }
