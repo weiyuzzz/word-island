@@ -24,8 +24,8 @@ export async function listDecks(): Promise<DeckSummary[]> {
       total: sql<number>`count(${words.id})::int`,
       learned: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new')::int`,
       mastered: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} = 'mastered')::int`,
-      due: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new' and ${wordProgress.nextReviewAt} <= now())::int`,
-      wrong: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.wrongCount} > 0)::int`,
+      due: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new' and ${wordProgress.nextReviewAt} <= now() and not ${wordProgress.known})::int`,
+      wrong: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.wrongCount} > 0 and not ${wordProgress.known})::int`,
     })
     .from(decks)
     .leftJoin(words, eq(words.deckId, decks.id))
@@ -75,7 +75,8 @@ export async function getWords(filter: WordFilter): Promise<{ items: WordView[];
       conditions.push(eq(wordProgress.status, filter.status));
     }
   }
-  if (filter.wrongOnly) conditions.push(gt(wordProgress.wrongCount, 0));
+  // 错词筛选即错词池口径：已标熟悉（known，Issue #98）的词已退出错词池，不再列出
+  if (filter.wrongOnly) conditions.push(and(gt(wordProgress.wrongCount, 0), eq(wordProgress.known, false))!);
   const where = and(...conditions);
 
   const [countRow] = await db
