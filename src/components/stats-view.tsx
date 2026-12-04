@@ -185,6 +185,11 @@ export function StatsView({ data }: { data: StatsData }) {
         <section>
           <SectionTitle>薄弱词清单</SectionTitle>
           <WeakWords words={data.weakWords} totalWords={data.totalWords} />
+          {data.weakWords.some((w) => w.wrongCount > 0) && (
+            <Link href="/study?kind=wrong" className="mt-3 flex h-11 items-center justify-center rounded-2xl bg-coral-500 text-sm font-medium text-white hover:bg-coral-600">
+              一键复习薄弱词
+            </Link>
+          )}
         </section>
       </div>
 
