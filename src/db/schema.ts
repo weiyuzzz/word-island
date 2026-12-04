@@ -60,10 +60,12 @@ export const sessions = pgTable("sessions", {
 
 // ---------- 学习数据（全部按 user_id 隔离，每个用户拥有独立的词库与进度副本） ----------
 
-export const players = pgTable("players", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id"),
-  name: text("name").notNull().default("岛主"),
+export const players = pgTable(
+  "players",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id"),
+    name: text("name").notNull().default("岛主"),
   coins: integer("coins").notNull().default(120),
   xp: integer("xp").notNull().default(0),
   streak: integer("streak").notNull().default(0),
@@ -74,7 +76,10 @@ export const players = pgTable("players", {
   totalAnswered: integer("total_answered").notNull().default(0),
   totalCorrect: integer("total_correct").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+  },
+  // Issue #25：按 userId 查玩家行（如 finishArticle 结算）走索引
+  (t) => [index("players_user_idx").on(t.userId)],
+);
 
 export const decks = pgTable(
   "decks",
@@ -109,7 +114,11 @@ export const words = pgTable(
     difficulty: integer("difficulty").notNull().default(2),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("words_deck_word_key_idx").on(t.deckId, t.wordKey)],
+  (t) => [
+    uniqueIndex("words_deck_word_key_idx").on(t.deckId, t.wordKey),
+    // Issue #25：按 userId 查用户词库走索引
+    index("words_user_idx").on(t.userId),
+  ],
 );
 
 export const wordProgress = pgTable(
@@ -139,7 +148,11 @@ export const wordProgress = pgTable(
     firstLearnedAt: timestamp("first_learned_at", { withTimezone: true }),
     masteredAt: timestamp("mastered_at", { withTimezone: true }),
   },
-  (t) => [index("word_progress_next_review_idx").on(t.nextReviewAt)],
+  (t) => [
+    index("word_progress_next_review_idx").on(t.nextReviewAt),
+    // Issue #25：按 userId 查用户进度走索引
+    index("word_progress_user_idx").on(t.userId),
+  ],
 );
 
 export const reviewLogs = pgTable(
@@ -157,13 +170,19 @@ export const reviewLogs = pgTable(
     responseMs: integer("response_ms").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("review_logs_created_idx").on(t.createdAt)],
+  (t) => [
+    index("review_logs_created_idx").on(t.createdAt),
+    // Issue #25：按 userId 查用户复习记录走索引
+    index("review_logs_user_idx").on(t.userId),
+  ],
 );
 
-export const studySessions = pgTable("study_sessions", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id"),
-  deckId: integer("deck_id"),
+export const studySessions = pgTable(
+  "study_sessions",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id"),
+    deckId: integer("deck_id"),
   deckName: text("deck_name").notNull().default("全部词库"),
   kind: text("kind").notNull().default("mixed"),
   questions: jsonb("questions").$type<QuestionRecord[]>().notNull(),
@@ -178,7 +197,10 @@ export const studySessions = pgTable("study_sessions", {
   bonusXp: integer("bonus_xp").notNull().default(0),
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
-});
+  },
+  // Issue #25：按 userId 查用户学习会话走索引
+  (t) => [index("study_sessions_user_idx").on(t.userId)],
+);
 
 export const dailyStats = pgTable(
   "daily_stats",
@@ -270,7 +292,11 @@ export const explorations = pgTable(
   // 注意：where 必须用 sql 原生字面量写 'active'——用 eq(t.status, "active")
   // 时 drizzle-kit 会把值生成为 $1 占位符，migrator 无参执行会报错
   // （there is no parameter $1）。
-  (t) => [uniqueIndex("explorations_user_active_idx").on(t.userId).where(sql`${t.status} = 'active'`)],
+  (t) => [
+    uniqueIndex("explorations_user_active_idx").on(t.userId).where(sql`${t.status} = 'active'`),
+    // Issue #25：部分唯一索引只覆盖进行中的远征，按 userId 查全部远征另需普通索引
+    index("explorations_user_idx").on(t.userId),
+  ],
 );
 
 export const explorationEvents = pgTable(
@@ -319,15 +345,20 @@ export const inventory = pgTable(
   (t) => [uniqueIndex("inventory_user_item_idx").on(t.userId, t.itemKey)],
 );
 
-export const purchases = pgTable("purchases", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id"),
-  itemKey: text("item_key").notNull(),
-  name: text("name").notNull(),
-  kind: text("kind").notNull(),
-  price: integer("price").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const purchases = pgTable(
+  "purchases",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id"),
+    itemKey: text("item_key").notNull(),
+    name: text("name").notNull(),
+    kind: text("kind").notNull(),
+    price: integer("price").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  // Issue #25：按 userId 查用户购买记录走索引
+  (t) => [index("purchases_user_idx").on(t.userId)],
+);
 
 export const regionProgress = pgTable(
   "region_progress",
