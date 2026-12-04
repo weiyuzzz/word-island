@@ -1,14 +1,17 @@
 "use client";
 
+import { useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowDownRight, ArrowUpRight, Brain, CalendarDays, CheckCircle2, Flame, Target, TrendingUp } from "lucide-react";
-import type { DailyStatPoint, StatsData, WeakWord } from "@/lib/types";
+import type { DailyStatPoint, KnownWord, StatsData, WeakWord } from "@/lib/types";
 import { STATUS_META } from "@/lib/game/srs";
 import { cn, percent } from "@/lib/utils";
-import { Card, ProgressBar, Ring, SectionTitle } from "./ui";
+import { Card, ProgressBar, Ring, SectionTitle, useToast } from "./ui";
 import { ExportProgressButton } from "./export-progress-button";
 import { ImportProgressButton } from "./import-progress-button";
+import { restoreKnownWordAction } from "@/server/actions";
 
 const STATUS_COLORS: Record<string, string> = { new: "#cbd5e1", learning: "#f7c948", review: "#4ea8e6", mastered: "#55bb6a" };
 
@@ -105,6 +108,56 @@ function WeakWords({ words, totalWords }: { words: WeakWord[]; totalWords: numbe
   );
 }
 
+/** 熟悉的词（Issue #98）：已标熟悉、永久退出复习的词；每个可点“恢复复习”放回队列 */
+function KnownWords({ words }: { words: KnownWord[] }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [pendingId, setPendingId] = useState<number | null>(null);
+  const [, startTransition] = useTransition();
+  if (words.length === 0) return null;
+  const restore = (id: number, word: string) => {
+    setPendingId(id);
+    startTransition(async () => {
+      const res = await restoreKnownWordAction(id);
+      setPendingId(null);
+      if (!res.ok) return toast({ kind: "error", title: res.error });
+      toast({ kind: "success", title: `「${word}」已恢复复习`, description: "下次复习时它会重新出现" });
+      router.refresh();
+    });
+  };
+  return (
+    <section>
+      <SectionTitle>熟悉的词（不再复习）</SectionTitle>
+      <Card className="divide-y divide-slate-100 p-2">
+        {words.map((w) => (
+          <div key={w.id} className="flex items-center gap-3 px-2 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-semibold">{w.word}</span>
+                <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{STATUS_META[w.status].label}</span>
+              </div>
+              <p className="truncate text-xs text-slate-500">{w.meaning}</p>
+            </div>
+            <div className="flex w-28 shrink-0 items-center gap-2">
+              <ProgressBar value={w.proficiency} max={100} height="h-1.5" className="flex-1" barClassName="bg-leaf-500" />
+              <span className="w-9 text-right text-[11px] text-slate-400">{w.proficiency}%</span>
+            </div>
+            <button
+              type="button"
+              disabled={pendingId === w.id}
+              onClick={() => restore(w.id, w.word)}
+              className="shrink-0 rounded-full border-2 border-leaf-300 px-3 py-1 text-xs font-semibold text-leaf-700 transition hover:bg-leaf-50 disabled:opacity-50"
+            >
+              恢复复习
+            </button>
+          </div>
+        ))}
+      </Card>
+      <p className="mt-2 text-xs text-slate-400">标为熟悉的词永久退出复习队列；恢复后按原有复习计划重新出现（已过期的立即待复习）。</p>
+    </section>
+  );
+}
+
 export function StatsView({ data }: { data: StatsData }) {
   const learned = data.statusCounts.learning + data.statusCounts.review + data.statusCounts.mastered;
   const overallAccuracy = data.totalAnswered ? Math.round((data.totalCorrect / data.totalAnswered) * 100) : null;
@@ -187,6 +240,8 @@ export function StatsView({ data }: { data: StatsData }) {
           <WeakWords words={data.weakWords} totalWords={data.totalWords} />
         </section>
       </div>
+
+      <KnownWords words={data.knownWords} />
 
       <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
         <section>

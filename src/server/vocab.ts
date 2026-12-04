@@ -1,9 +1,11 @@
 import { db } from "@/db";
-import { articleNotes, decks, wordProgress, words } from "@/db/schema";
+import { articleNotes, decks, dictionaryEntries, wordProgress, words } from "@/db/schema";
 import { and, asc, desc, eq, gt, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { BUILTIN_DECKS, rowToWord } from "@/data/vocabulary";
 import { parseImport, toCsv, toJson, type ImportFormat, type WordInput } from "@/lib/vocab/parse";
-import type { CrossDeckDuplicate, DeckSummary, ImportResult, WordStatus, WordView } from "@/lib/types";
+import { parsePastedWords } from "@/lib/vocab/paste";
+import { lemmatize } from "@/lib/reading/text";
+import type { CrossDeckDuplicate, DeckSummary, ImportResult, MatchedWord, PasteMatchResult, WordStatus, WordView } from "@/lib/types";
 import { normalizeWord } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
 import { ensureSeeded } from "./player";
@@ -24,8 +26,8 @@ export async function listDecks(): Promise<DeckSummary[]> {
       total: sql<number>`count(${words.id})::int`,
       learned: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new')::int`,
       mastered: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} = 'mastered')::int`,
-      due: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new' and ${wordProgress.nextReviewAt} <= now())::int`,
-      wrong: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.wrongCount} > 0)::int`,
+      due: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new' and ${wordProgress.nextReviewAt} <= now() and not ${wordProgress.known})::int`,
+      wrong: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.wrongCount} > 0 and not ${wordProgress.known})::int`,
     })
     .from(decks)
     .leftJoin(words, eq(words.deckId, decks.id))
@@ -75,7 +77,8 @@ export async function getWords(filter: WordFilter): Promise<{ items: WordView[];
       conditions.push(eq(wordProgress.status, filter.status));
     }
   }
-  if (filter.wrongOnly) conditions.push(gt(wordProgress.wrongCount, 0));
+  // 错词筛选即错词池口径：已标熟悉（known，Issue #98）的词已退出错词池，不再列出
+  if (filter.wrongOnly) conditions.push(and(gt(wordProgress.wrongCount, 0), eq(wordProgress.known, false))!);
   const where = and(...conditions);
 
   const [countRow] = await db
@@ -314,6 +317,145 @@ export async function importWords(input: ImportInput): Promise<ImportResult> {
       errors: parsed.issues.slice(0, 50),
     };
   });
+}
+
+/**
+ * 批量粘贴自动匹配（Issue #97）：点「下一步」后的预览。
+ * 匹配链：自己的词库 → 内置词表 → ECDICT 表；三处都没有中文释义的进待补充。
+ * 注意：在线词典（dictionaryapi.dev）只返回英文释义，而导入要求中文释义，
+ * 所以它永远给不出已匹配项——匹配链到此为止，不调在线 API（也避免了
+ * 一次粘贴最多 500 次网络请求）。ECDICT 只有英文释义（definition、无
+ * translation）时同样算未匹配，不拿英文释义占中文释义的位置。
+ * 写入不走这里：确认导入时把已匹配 + 已补齐的词拼成 JSON 调 importWords，
+ * 复用它的分批写入、去重与发音预取。
+ */
+export async function matchPastedWords(deckId: number | null, text: string): Promise<PasteMatchResult> {
+  const uid = await currentUserId();
+  const parsed = parsePastedWords(text);
+  const base = {
+    errors: parsed.issues,
+    truncated: parsed.truncated,
+    duplicatesInBatch: parsed.duplicatesInBatch,
+    validCount: parsed.validCount,
+  };
+  if (parsed.words.length === 0) {
+    return { ...base, matched: [], unmatched: [], duplicates: [] };
+  }
+
+  // 与目标词库去重：原形或词元已在库中都算重复（粘贴 studies 而库里有 study 也跳过）。
+  // deckId 为空 = 导入到新建词库，库里没有词，跳过这步。
+  let candidates = parsed.words;
+  const duplicates: string[] = [];
+  if (deckId) {
+    await ownedDeck(deckId, uid);
+    const existing = await db.select({ key: words.wordKey }).from(words).where(eq(words.deckId, deckId));
+    const existingKeys = new Set(existing.map((e) => e.key));
+    candidates = [];
+    for (const w of parsed.words) {
+      const lemma = lemmatize(w);
+      if (existingKeys.has(w) || existingKeys.has(lemma)) duplicates.push(w);
+      else candidates.push(w);
+    }
+  }
+  if (candidates.length === 0) {
+    return { ...base, matched: [], unmatched: [], duplicates };
+  }
+
+  // 原形 + 词元两套 key 一次查完，避免逐词 N+1
+  const allKeys = new Set<string>();
+  const lemmaByKey = new Map<string, string>();
+  for (const w of candidates) {
+    const lemma = lemmatize(w);
+    lemmaByKey.set(w, lemma);
+    allKeys.add(w);
+    allKeys.add(lemma);
+  }
+  const keyList = [...allKeys];
+
+  const vocabRows = await db
+    .select({
+      word: words.word,
+      wordKey: words.wordKey,
+      phonetic: words.phonetic,
+      pos: words.pos,
+      meaning: words.meaning,
+      example: words.example,
+      translation: words.translation,
+      difficulty: words.difficulty,
+    })
+    .from(words)
+    .where(and(eq(words.userId, uid), inArray(words.wordKey, keyList)))
+    .orderBy(asc(words.id));
+  const vocabByKey = new Map<string, (typeof vocabRows)[number]>();
+  for (const r of vocabRows) {
+    if (!vocabByKey.has(r.wordKey)) vocabByKey.set(r.wordKey, r);
+  }
+
+  const builtinByKey = new Map<string, WordInput>();
+  for (const deck of BUILTIN_DECKS) {
+    for (const r of deck.words) {
+      const k = normalizeWord(r[0]);
+      if (!builtinByKey.has(k)) builtinByKey.set(k, rowToWord(r));
+    }
+  }
+
+  const ecdictRows = await db
+    .select({
+      word: dictionaryEntries.word,
+      wordKey: dictionaryEntries.wordKey,
+      phonetic: dictionaryEntries.phonetic,
+      pos: dictionaryEntries.pos,
+      definition: dictionaryEntries.definition,
+      translation: dictionaryEntries.translation,
+    })
+    .from(dictionaryEntries)
+    .where(inArray(dictionaryEntries.wordKey, keyList));
+  const ecdictByKey = new Map<string, (typeof ecdictRows)[number]>();
+  for (const r of ecdictRows) {
+    if (!ecdictByKey.has(r.wordKey)) ecdictByKey.set(r.wordKey, r);
+  }
+
+  const matched: MatchedWord[] = [];
+  const unmatched: string[] = [];
+  for (const w of candidates) {
+    const lemma = lemmaByKey.get(w)!;
+    const vocab = vocabByKey.get(w) ?? vocabByKey.get(lemma);
+    if (vocab) {
+      matched.push({
+        word: vocab.word,
+        phonetic: vocab.phonetic,
+        pos: vocab.pos,
+        meaning: vocab.meaning,
+        example: vocab.example,
+        translation: vocab.translation,
+        difficulty: vocab.difficulty,
+        source: "vocab",
+      });
+      continue;
+    }
+    const builtin = builtinByKey.get(w) ?? builtinByKey.get(lemma);
+    if (builtin) {
+      matched.push({ ...builtin, source: "builtin" });
+      continue;
+    }
+    const ecdict = ecdictByKey.get(w) ?? ecdictByKey.get(lemma);
+    if (ecdict?.translation) {
+      // ECDICT 表没有例句字段，example 留空由用户补
+      matched.push({
+        word: ecdict.word,
+        phonetic: ecdict.phonetic,
+        pos: ecdict.pos,
+        meaning: ecdict.translation,
+        example: "",
+        translation: "",
+        difficulty: 2,
+        source: "ecdict",
+      });
+      continue;
+    }
+    unmatched.push(w);
+  }
+  return { ...base, matched, unmatched, duplicates };
 }
 
 export async function exportDeck(deckId: number, format: ImportFormat): Promise<{ filename: string; content: string; mime: string }> {

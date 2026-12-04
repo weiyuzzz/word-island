@@ -65,11 +65,11 @@ describe("存量库迁移收敛（Issue #1）", () => {
     await pool.end();
   });
 
-  it("迁移后 24 张表齐全，遗留行原样保留", async () => {
+  it("迁移后 25 张表齐全，遗留行原样保留", async () => {
     const tables = await db.execute<{ table_name: string }>(
       sql`select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`,
     );
-    expect(tables.rows).toHaveLength(24);
+    expect(tables.rows).toHaveLength(25);
 
     // 遗留玩家档案：金币 / 经验 / 答题数一个不少，user_id 仍为 NULL（迁移不替它做归属）
     const [p] = await db.select().from(players);
@@ -93,8 +93,8 @@ describe("存量库迁移收敛（Issue #1）", () => {
     expect(legacy.readingSeconds).toBe(0);
 
     const applied = await db.execute<{ hash: string }>(sql`select hash from drizzle.__drizzle_migrations`);
-    // 0000 + 0001 + #60 新增的 0002（权重字段）+ #10 新增的 0003（管理员验证标志）+ #24 新增的 0004（并发唯一约束）+ #22 新增的 0005（须改密标志）
-    expect(applied.rows.length).toBe(6);
+    // 0000 + 0001 + #60 新增的 0002（权重字段）+ #10 新增的 0003（管理员验证标志）+ #24 新增的 0004（并发唯一约束）+ #22 新增的 0005（须改密标志）+ #96 新增的 0006（ECDICT 词典表）+ #98 新增的 0007（熟悉标志 known）
+    expect(applied.rows.length).toBe(8);
   });
 
   it("旧自动命名外键已被 drizzle 命名外键取代", async () => {

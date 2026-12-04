@@ -14,6 +14,8 @@ export interface BackupWordProgress {
   wrongCount: number;
   lapses: number;
   intervalMinutes: number;
+  /** 熟悉程度（Issue #98）：known=true 的词永久退出复习；旧备份缺失时按 false 处理 */
+  known?: boolean;
   lastReviewedAt: string | null;
   nextReviewAt: string | null;
   firstLearnedAt: string | null;
@@ -368,6 +370,30 @@ export interface CrossDeckDuplicate {
   deckName: string;
 }
 
+/** 批量粘贴自动匹配（Issue #97）：一条已匹配的词，字段已由匹配链填好 */
+export interface MatchedWord extends WordInput {
+  /** 命中来源：vocab 用户词库 / builtin 内置词表 / ecdict ECDICT 词典表 */
+  source: "vocab" | "builtin" | "ecdict";
+}
+
+/** 批量粘贴自动匹配（Issue #97）：点「下一步」后的预览结果 */
+export interface PasteMatchResult {
+  /** 已匹配：字段已填好，可逐条改 */
+  matched: MatchedWord[];
+  /** 待补充：未匹配到中文释义，需用户补中文意思和例句 */
+  unmatched: string[];
+  /** 已在目标词库中：导入时跳过 */
+  duplicates: string[];
+  /** 格式非法的行 */
+  errors: { line: number; reason: string }[];
+  /** 超过 500 上限被截掉的有效单词数 */
+  truncated: number;
+  /** 批量内重复的个数 */
+  duplicatesInBatch: number;
+  /** 格式有效的总行数 */
+  validCount: number;
+}
+
 export interface DailyStatPoint {
   date: string;
   label: string;
@@ -389,11 +415,21 @@ export interface WeakWord {
   correctCount: number;
 }
 
+/** 已标熟悉、永久退出复习的词（Issue #98），统计页列出、可逐个恢复复习 */
+export interface KnownWord {
+  id: number;
+  word: string;
+  meaning: string;
+  status: WordStatus;
+  proficiency: number;
+}
+
 export interface StatsData {
   player: PlayerSnapshot;
   series: DailyStatPoint[];
   heatmap: DailyStatPoint[];
   weakWords: WeakWord[];
+  knownWords: KnownWord[];
   statusCounts: Record<WordStatus, number>;
   totalWords: number;
   totalAnswered: number;
