@@ -14,7 +14,7 @@ import { dateKey } from "@/lib/utils";
 
 /**
  * Issue #1 验收：全新空库上，迁移是唯一建表来源。
- * 本文件只在测试库（<库名>_test）上跑；beforeAll 会先把库里全部 24 张表清空，
+ * 本文件只在测试库（<库名>_test）上跑；beforeAll 会先把库里全部 25 张表清空，
  * 但不删表——表本身必须由 ensureSeeded() → drizzle 迁移建出来。
  * 答题 → 结算 → 登录奖励 → 任务领取的完整链路、书屿三槽 + 阅读完成奖励、
  * 保卫战，都在同一个全新迁移出的空库上验证。
@@ -22,7 +22,7 @@ import { dateKey } from "@/lib/utils";
 async function resetDb() {
   // 测试库可能还没有表（首次运行），先跑迁移建表再清空
   await ensureSeeded();
-  await db.execute(sql`truncate table review_logs, word_progress, study_sessions, daily_stats, task_claims, achievements, buildings, words, decks, players, explorations, exploration_events, player_quests, inventory, purchases, region_progress, article_deliveries, article_highlights, article_notes, island_raids, articles, word_audio, sessions, users restart identity cascade`);
+  await db.execute(sql`truncate table review_logs, word_progress, study_sessions, daily_stats, task_claims, achievements, buildings, words, decks, players, explorations, exploration_events, player_quests, inventory, purchases, region_progress, article_deliveries, article_highlights, article_notes, island_raids, articles, word_audio, dictionary_entries, sessions, users restart identity cascade`);
   resetSeededFlagForTest();
   __setUserForTest(null);
 }
@@ -36,6 +36,7 @@ const EXPECTED_TABLES = [
   "buildings",
   "daily_stats",
   "decks",
+  "dictionary_entries",
   "exploration_events",
   "explorations",
   "inventory",
@@ -87,7 +88,7 @@ describe("全新空库迁移验收（Issue #1）", () => {
     await pool.end();
   });
 
-  it("迁移建出 24 张表，daily_stats 含 articles_read / reading_seconds，且迁移可重复执行", async () => {
+  it("迁移建出 25 张表，daily_stats 含 articles_read / reading_seconds，且迁移可重复执行", async () => {
     const tables = await db.execute<{ table_name: string }>(
       sql`select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`,
     );

@@ -1,5 +1,14 @@
 # 树莓派（linux/arm64）与其他平台通用：node:22-slim 官方镜像自带 arm64 变体
-FROM node:22-slim
+# Issue #29：多阶段构建——依赖安装 / 构建 / 运行分离，最终镜像只含运行
+# 所需文件；以非 root 用户（node）运行；带健康检查。
+# 注意：docker-compose 的 migrate 服务复用本镜像执行 `npx drizzle-kit migrate`，
+# drizzle-kit 是 devDependency，因此运行阶段保留完整 node_modules（不做
+# npm prune --omit=dev），否则迁移服务会找不到 drizzle-kit。
+# 此外 migrate 还需要 drizzle.config.ts（它 import ./src/db/schema.ts）与
+# drizzle/ 下的迁移文件，故运行阶段另行复制这三处（见下方 COPY 段）。
+
+# ---- 阶段 1：依赖 ----
+FROM node:22-slim AS deps
 
 WORKDIR /app
 
@@ -7,6 +16,12 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
+# ---- 阶段 2：构建 ----
+FROM node:22-slim AS builder
+
+WORKDIR /app
+
+COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 # 数据库结构以 Drizzle migrations（drizzle/ 目录）为唯一事实源：
@@ -19,8 +34,36 @@ COPY . .
 #（docker-compose）提供。
 RUN DATABASE_URL=postgresql://postgres:postgres@localhost:5432/word_island npm run build
 
+# ---- 阶段 3：运行（非 root） ----
+FROM node:22-slim AS runner
+
+WORKDIR /app
+
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
+
+COPY package.json package-lock.json ./
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/.next ./.next
+COPY --from=builder --chown=node:node /app/public ./public
+
+# Issue #29 M1：migrate 服务用本镜像跑 `npx drizzle-kit migrate`，drizzle-kit
+# 启动时加载 drizzle.config.ts（import ./src/db/schema.ts）并读取 drizzle/
+# 下的迁移文件；从构建上下文直接复制即可（schema.ts 只有 type-only 的
+# @/lib/* import，drizzle-kit 的 TS 加载会直接擦除）。
+COPY drizzle.config.ts ./
+COPY drizzle ./drizzle
+COPY src/db/schema.ts ./src/db/schema.ts
+
+# node:22-slim 自带 node 用户（uid 1000）；以非 root 运行降低容器逃逸风险。
+USER node
+
 EXPOSE 3000
 
-CMD ["npm", "start"]
+# 基础镜像无 curl/wget，用 Node 22 自带的全局 fetch 探活 /api/health：
+# 该接口做 select 1，库挂返回 500；探 / 会 307 跳转到登录页，库挂也可能报健康。
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://localhost:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+# 直接起 next，避免 npm 作为 PID 1 时信号转发不可靠。
+CMD ["npx", "next", "start"]

@@ -362,7 +362,7 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats }:
                   <Link href={`/study?deck=${deck.id}`} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-ocean-500 px-3 text-sm font-medium text-white hover:bg-ocean-600">
                     <Play className="h-4 w-4" /> 学习
                   </Link>
-                  <Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setEditing({ id: null, form: EMPTY_FORM })}>
+                  <Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setImportOpen(true)}>
                     添加
                   </Button>
                   <Button size="sm" variant="secondary" icon={<Download className="h-4 w-4" />} onClick={() => exportDeck("csv")} disabled={pending}>
@@ -593,7 +593,18 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats }:
         </div>
       </Modal>
 
-      <ImportDialog key={String(deckId)} open={importOpen} onClose={() => setImportOpen(false)} decks={decks} defaultDeckId={isCustom ? deckId : null} onDone={onImported} />
+      <ImportDialog
+        key={String(deckId)}
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        decks={decks}
+        defaultDeckId={isCustom ? deckId : null}
+        onDone={onImported}
+        onManualAdd={() => {
+          setImportOpen(false);
+          setEditing({ id: null, form: EMPTY_FORM });
+        }}
+      />
       <Modal
         open={Boolean(share)}
         onClose={() => setShare(null)}
