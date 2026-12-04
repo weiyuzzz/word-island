@@ -8,7 +8,7 @@ import { buildAt, buyTheme, claimIsleReward, lighthouseCheckIn, moveBuilding, pl
 import { getRaidDetail, resolveRaidWave } from "./island-raid";
 import { createSession, finishSession, selfAssess, submitAnswer } from "./study";
 import { claimTask } from "./tasks";
-import { addWord, createDeck, deleteDeck, deleteWord, exportDeck, findCrossDeckDuplicates, getWords, importWords, listDecks, restoreBuiltinDeck, shareDeck, updateWord } from "./vocab";
+import { addWord, createDeck, deleteDeck, deleteWord, exportDeck, findCrossDeckDuplicates, getWords, importWords, listDecks, matchPastedWords, restoreBuiltinDeck, shareDeck, updateWord } from "./vocab";
 import { exportProgress, importProgress } from "./backup";
 import {
   adminCreateUser,
@@ -209,6 +209,13 @@ export async function importWordsAction(input: { deckId: number | null; newDeckN
   const parsed = schemas.importWords.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
   return run(() => importWords(parsed.data as Parameters<typeof importWords>[0]));
+}
+
+/** 批量粘贴自动匹配预览（Issue #97）：只做校验与匹配，不写库 */
+export async function matchPastedWordsAction(input: { deckId: number | null; text: string }) {
+  const parsed = schemas.matchPastedWords.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => matchPastedWords(parsed.data.deckId, parsed.data.text));
 }
 
 export async function exportDeckAction(deckId: number, format: ImportFormat) {

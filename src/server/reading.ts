@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { articleDeliveries, articleHighlights, articleNotes, articles, decks, players, words, wordProgress } from "@/db/schema";
+import { articleDeliveries, articleHighlights, articleNotes, articles, decks, dictionaryEntries, players, words, wordProgress } from "@/db/schema";
 import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { levelFromXp } from "@/lib/game/economy";
 import { BUILTIN_DECKS } from "@/data/vocabulary";
@@ -668,6 +668,8 @@ export interface LookupResult {
   meaning: string;
   meaningLang: "zh" | "en";
   inVocab: boolean;
+  /** 命中来源：vocab 用户词库 / builtin 内置词表 / ecdict ECDICT 词典表 / api 在线词典 */
+  source?: "vocab" | "builtin" | "ecdict" | "api";
   status?: string;
   proficiency?: number;
 }
@@ -692,6 +694,22 @@ function lookupInBuiltin(key: string, lemma: string) {
   return null;
 }
 
+/** ECDICT 词典表（Issue #96）：全局共享，不进学习词库；先试原形 key 再试词元 lemma */
+async function lookupInEcdict(key: string, lemma: string) {
+  const [row] = await db
+    .select({
+      word: dictionaryEntries.word,
+      phonetic: dictionaryEntries.phonetic,
+      pos: dictionaryEntries.pos,
+      definition: dictionaryEntries.definition,
+      translation: dictionaryEntries.translation,
+    })
+    .from(dictionaryEntries)
+    .where(or(eq(dictionaryEntries.wordKey, key), eq(dictionaryEntries.wordKey, lemma))!)
+    .limit(1);
+  return row ?? null;
+}
+
 async function lookupInDictionaryApi(word: string): Promise<{ phonetic: string; pos: string; meaning: string } | null> {
   try {
     const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, { signal: AbortSignal.timeout(8000), cache: "no-store" });
@@ -711,7 +729,7 @@ async function lookupInDictionaryApi(word: string): Promise<{ phonetic: string; 
   }
 }
 
-/** 词卡查询：用户词库 → 内置词库 → 免费词典 API（英英） */
+/** 词卡查询：用户词库 → 内置词库 → ECDICT 词典表（中文）→ 免费词典 API（英英） */
 export async function lookupWord(word: string): Promise<LookupResult | null> {
   const uid = await currentUserId();
   const key = normalizeWord(word);
@@ -719,12 +737,20 @@ export async function lookupWord(word: string): Promise<LookupResult | null> {
   const lemma = lemmatize(word);
   const mine = await lookupInUserVocab(uid, key, lemma);
   if (mine) {
-    return { word: mine.word, phonetic: mine.phonetic, pos: mine.pos, meaning: mine.meaning, meaningLang: "zh", inVocab: true, status: mine.status ?? "new", proficiency: mine.proficiency ?? 0 };
+    return { word: mine.word, phonetic: mine.phonetic, pos: mine.pos, meaning: mine.meaning, meaningLang: "zh", inVocab: true, source: "vocab", status: mine.status ?? "new", proficiency: mine.proficiency ?? 0 };
   }
   const builtin = lookupInBuiltin(key, lemma);
-  if (builtin) return { ...builtin, inVocab: false };
+  if (builtin) return { ...builtin, inVocab: false, source: "builtin" };
+  const ecdict = await lookupInEcdict(key, lemma);
+  if (ecdict?.translation) {
+    return { word: ecdict.word, phonetic: ecdict.phonetic, pos: ecdict.pos, meaning: ecdict.translation, meaningLang: "zh", inVocab: false, source: "ecdict" };
+  }
+  if (ecdict?.definition) {
+    // ECDICT 有英文释义、无中文翻译时，用英文释义，仍优先于在线 API
+    return { word: ecdict.word, phonetic: ecdict.phonetic, pos: ecdict.pos, meaning: ecdict.definition, meaningLang: "en", inVocab: false, source: "ecdict" };
+  }
   const dict = await lookupInDictionaryApi(key);
-  if (dict) return { word: key, phonetic: dict.phonetic, pos: dict.pos, meaning: dict.meaning, meaningLang: "en", inVocab: false };
+  if (dict) return { word: key, phonetic: dict.phonetic, pos: dict.pos, meaning: dict.meaning, meaningLang: "en", inVocab: false, source: "api" };
   return null;
 }
 
