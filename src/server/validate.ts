@@ -83,6 +83,11 @@ export const schemas = {
     text: z.string().min(1).max(500000),
     format: IMPORT_FORMAT,
   }),
+  /** 批量粘贴自动匹配预览（Issue #97）：500 词上限，单行文本不设过小上限 */
+  matchPastedWords: z.object({
+    deckId: z.number().int().positive().nullable(),
+    text: z.string().min(1).max(200000),
+  }),
   exportDeck: z.object({
     deckId: z.number().int().positive(),
     format: IMPORT_FORMAT,

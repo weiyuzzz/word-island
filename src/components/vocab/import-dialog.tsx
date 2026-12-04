@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { AlertTriangle, CheckCircle2, FileUp, Upload } from "lucide-react";
-import type { DeckSummary, ImportResult } from "@/lib/types";
-import { CSV_TEMPLATE, detectFormat, parseImport, type ImportFormat } from "@/lib/vocab/parse";
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, FileUp, Upload } from "lucide-react";
+import type { DeckSummary, ImportResult, MatchedWord, PasteMatchResult } from "@/lib/types";
+import { CSV_TEMPLATE, detectFormat, parseImport, type ImportFormat, type WordInput } from "@/lib/vocab/parse";
+import { PASTE_MAX_WORDS } from "@/lib/vocab/paste";
 import { cn } from "@/lib/utils";
-import { checkCrossDeckDuplicatesAction, importWordsAction } from "@/server/actions";
+import { checkCrossDeckDuplicatesAction, importWordsAction, matchPastedWordsAction } from "@/server/actions";
 import { Button, Modal, useToast } from "../ui";
 
 interface Props {
@@ -14,9 +15,25 @@ interface Props {
   decks: DeckSummary[];
   defaultDeckId: number | null;
   onDone: (result: ImportResult) => void;
+  /** 只加一个词时回到词库页的手动添加表单 */
+  onManualAdd?: () => void;
 }
 
-export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone }: Props) {
+const SOURCE_LABEL: Record<MatchedWord["source"], string> = {
+  vocab: "用户词库",
+  builtin: "内置词表",
+  ecdict: "ECDICT",
+};
+
+interface PendingRow {
+  word: string;
+  meaning: string;
+  example: string;
+}
+
+const inputCls = "h-9 w-full rounded-xl border border-slate-200 px-2.5 text-sm outline-none focus:border-ocean-400";
+
+export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onManualAdd }: Props) {
   const toast = useToast();
   const customDecks = decks.filter((d) => d.kind === "custom");
   const [target, setTarget] = useState<string>(defaultDeckId && customDecks.some((d) => d.id === defaultDeckId) ? String(defaultDeckId) : "new");
@@ -27,6 +44,14 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone }: Pr
   const [result, setResult] = useState<ImportResult | null>(null);
   const [pending, startTransition] = useTransition();
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // ---- 批量粘贴自动匹配（Issue #97） ----
+  const [step, setStep] = useState<"input" | "review">("input");
+  const [pasteText, setPasteText] = useState("");
+  const [match, setMatch] = useState<PasteMatchResult | null>(null);
+  const [matchedRows, setMatchedRows] = useState<MatchedWord[]>([]);
+  const [pendingRows, setPendingRows] = useState<PendingRow[]>([]);
+  const pasteLines = useMemo(() => pasteText.split(/\r\n|\r|\n/).filter((l) => l.trim() !== "").length, [pasteText]);
 
   const preview = useMemo(() => (text.trim() ? parseImport(text, format) : null), [text, format]);
   const previewWords = useMemo(() => preview?.items.map((it) => it.word) ?? [], [preview]);
@@ -77,11 +102,66 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone }: Pr
     });
   };
 
+  /** 粘贴流程「下一步」：后端校验 + 自动匹配，只预览不写库 */
+  const goMatch = () => {
+    const deckId = target === "new" ? null : Number(target);
+    if (!deckId && !newName.trim()) return toast({ kind: "error", title: "请输入新词库名称" });
+    if (!pasteText.trim()) return toast({ kind: "error", title: "请先粘贴单词，每行一个" });
+    startTransition(async () => {
+      const res = await matchPastedWordsAction({ deckId, text: pasteText });
+      if (!res.ok) return toast({ kind: "error", title: res.error });
+      const m = res.data;
+      if (m.matched.length === 0 && m.unmatched.length === 0) {
+        return toast({ kind: "error", title: "没有可匹配的有效单词", description: m.errors[0] ? `第 ${m.errors[0].line} 行：${m.errors[0].reason}` : undefined });
+      }
+      setMatch(m);
+      setMatchedRows(m.matched);
+      setPendingRows(m.unmatched.map((word) => ({ word, meaning: "", example: "" })));
+      setStep("review");
+    });
+  };
+
+  /** 复核页「确认导入」：已匹配 + 已补齐的词拼成 JSON，走 importWords 老写入逻辑 */
+  const confirmMatched = () => {
+    const readyMatched: WordInput[] = matchedRows
+      .filter((r) => r.meaning.trim())
+      .map(({ word, phonetic, pos, meaning, example, translation, difficulty }) => ({ word, phonetic, pos, meaning, example, translation, difficulty }));
+    const readyPending: WordInput[] = pendingRows
+      .filter((r) => r.meaning.trim())
+      .map((r) => ({ word: r.word, phonetic: "", pos: "", meaning: r.meaning.trim(), example: r.example.trim(), translation: "", difficulty: 2 }));
+    const items = [...readyMatched, ...readyPending];
+    if (items.length === 0) return toast({ kind: "error", title: "没有可导入的单词", description: "已匹配的词都有释义；待补充的词请先填写中文意思" });
+    const deckId = target === "new" ? null : Number(target);
+    if (!deckId && !newName.trim()) return toast({ kind: "error", title: "请输入新词库名称" });
+    startTransition(async () => {
+      const res = await importWordsAction({ deckId, newDeckName: target === "new" ? newName.trim() : null, text: JSON.stringify(items), format: "json" });
+      if (!res.ok) return toast({ kind: "error", title: res.error });
+      setResult(res.data);
+      onDone(res.data);
+      const skipped = matchedRows.length + pendingRows.length - items.length;
+      const desc = [
+        res.data.duplicates ? `跳过 ${res.data.duplicates} 个已存在的单词` : "",
+        skipped > 0 ? `${skipped} 个待补充的词未填释义，未导入` : "",
+        res.data.crossDeckDuplicates ? `${res.data.crossDeckDuplicates} 个在其他词库中也存在` : "",
+      ]
+        .filter(Boolean)
+        .join("；");
+      toast({ kind: "success", title: `成功导入 ${res.data.imported} 个单词`, description: desc || undefined });
+    });
+  };
+
+  const readyCount = matchedRows.filter((r) => r.meaning.trim()).length + pendingRows.filter((r) => r.meaning.trim()).length;
+
   const reset = () => {
     setText("");
     setFileName(null);
     setResult(null);
     setNewName("");
+    setPasteText("");
+    setMatch(null);
+    setMatchedRows([]);
+    setPendingRows([]);
+    setStep("input");
   };
 
   return (
@@ -106,6 +186,16 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone }: Pr
               }}
             >
               完成
+            </Button>
+          </div>
+        ) : step === "review" ? (
+          <div className="flex items-center justify-between gap-2">
+            <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />} onClick={() => setStep("input")} disabled={pending}>
+              返回修改
+            </Button>
+            <span className="text-xs text-slate-400">将导入 {readyCount} 个（已匹配 + 已补齐）</span>
+            <Button icon={<Upload className="h-4 w-4" />} loading={pending} disabled={readyCount === 0} onClick={confirmMatched}>
+              确认导入
             </Button>
           </div>
         ) : (
@@ -150,6 +240,73 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone }: Pr
             </div>
           )}
           <p className="text-xs text-slate-400">已存在的单词会保留原有学习记录，不会被覆盖。</p>
+        </div>
+      ) : step === "review" && match ? (
+        <div className="space-y-4 py-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-slate-50 px-3 py-2.5 text-sm">
+            <span className="font-semibold text-leaf-600">已匹配 {match.matched.length}</span>
+            <span className="font-semibold text-sun-600">待补充 {match.unmatched.length}</span>
+            {match.duplicates.length > 0 && <span className="text-slate-500">已在词库跳过 {match.duplicates.length}</span>}
+            {match.duplicatesInBatch > 0 && <span className="text-slate-500">批量内重复 {match.duplicatesInBatch}</span>}
+            {match.truncated > 0 && <span className="text-coral-500">超过 {PASTE_MAX_WORDS} 上限，已截掉 {match.truncated} 个</span>}
+            {match.errors.length > 0 && <span className="text-coral-500">格式错误 {match.errors.length} 行</span>}
+          </div>
+          {match.errors.length > 0 && (
+            <ul className="max-h-24 space-y-0.5 overflow-y-auto rounded-2xl border border-coral-100 bg-coral-50/50 p-3 text-xs text-coral-600">
+              {match.errors.slice(0, 20).map((e, i) => (
+                <li key={i}>
+                  第 {e.line} 行：{e.reason}
+                </li>
+              ))}
+              {match.errors.length > 20 && <li>… 共 {match.errors.length} 行</li>}
+            </ul>
+          )}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div>
+              <div className="mb-2 text-sm font-semibold">已匹配（{match.matched.length}）<span className="ml-1 font-normal text-slate-400">字段已填好，可逐条改</span></div>
+              {matchedRows.length === 0 ? (
+                <p className="rounded-2xl border border-dashed border-slate-200 p-4 text-sm text-slate-400">没有匹配到的词。</p>
+              ) : (
+                <div className="max-h-[46vh] space-y-2.5 overflow-y-auto pr-1">
+                  {matchedRows.map((r, i) => (
+                    <div key={`${r.word}-${i}`} className="space-y-1.5 rounded-2xl border border-slate-100 p-3">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold">{r.word}</span>
+                        <span className="rounded-lg bg-leaf-50 px-1.5 py-0.5 text-[11px] font-medium text-leaf-600">{SOURCE_LABEL[r.source]}</span>
+                        {r.pos && <span className="text-xs text-slate-400">{r.pos}</span>}
+                      </div>
+                      <input value={r.meaning} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, meaning: e.target.value } : row)))} placeholder="中文释义 *" className={inputCls} />
+                      <div className="flex gap-1.5">
+                        <input value={r.phonetic} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, phonetic: e.target.value } : row)))} placeholder="音标" className={cn(inputCls, "flex-1")} />
+                        <input value={r.pos} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, pos: e.target.value } : row)))} placeholder="词性" className={cn(inputCls, "w-20")} />
+                      </div>
+                      <input value={r.example} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, example: e.target.value } : row)))} placeholder="英文例句（可选）" className={inputCls} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div>
+              <div className="mb-2 text-sm font-semibold">待补充（{match.unmatched.length}）<span className="ml-1 font-normal text-slate-400">未匹配到中文释义，请补中文意思和例句</span></div>
+              {pendingRows.length === 0 ? (
+                <p className="rounded-2xl border border-dashed border-slate-200 p-4 text-sm text-slate-400">全部匹配，无需补充。</p>
+              ) : (
+                <div className="max-h-[46vh] space-y-2.5 overflow-y-auto pr-1">
+                  {pendingRows.map((r, i) => (
+                    <div key={`${r.word}-${i}`} className="space-y-1.5 rounded-2xl border border-sun-100 bg-sun-100/30 p-3">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold">{r.word}</span>
+                        <span className="rounded-lg bg-sun-100 px-1.5 py-0.5 text-[11px] font-medium text-sun-600">待补充</span>
+                      </div>
+                      <input value={r.meaning} onChange={(e) => setPendingRows((rows) => rows.map((row, j) => (j === i ? { ...row, meaning: e.target.value } : row)))} placeholder="中文意思 *" className={inputCls} />
+                      <input value={r.example} onChange={(e) => setPendingRows((rows) => rows.map((row, j) => (j === i ? { ...row, example: e.target.value } : row)))} placeholder="英文例句（可选）" className={inputCls} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          <p className="text-xs text-slate-400">只导入已匹配 + 已补齐（填了中文意思）的词；待补充里没填意思的词本次不导入，可重新粘贴再导。</p>
         </div>
       ) : (
         <div className="space-y-4 py-1">
@@ -246,6 +403,36 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone }: Pr
                   ))}
                 </ul>
               )}
+            </div>
+          )}
+
+          <div className="border-t border-slate-100 pt-4">
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="text-sm font-medium">或粘贴单词批量导入</label>
+              <span className={cn("text-xs", pasteLines > PASTE_MAX_WORDS ? "font-semibold text-coral-500" : "text-slate-400")}>
+                {pasteLines > 0 ? `已输入 ${pasteLines} 行` : `每行一个单词，上限 ${PASTE_MAX_WORDS} 词`} · 释义自动匹配
+              </span>
+            </div>
+            <textarea
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              rows={8}
+              placeholder={"每行一个单词，粘贴后点「下一步」自动匹配释义：\nserendipity\nresilient\nflibbertigibbet"}
+              className="w-full rounded-2xl border border-slate-200 p-3 font-mono text-xs outline-none focus:border-ocean-400"
+            />
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <span className="text-xs text-slate-400">只支持英文字母、连字符与撇号；超 {PASTE_MAX_WORDS} 词自动截断并提示；已匹配的词性、音标、中文释义、例句会自动填好。</span>
+              <Button variant="secondary" icon={<ArrowRight className="h-4 w-4" />} loading={pending} disabled={!pasteText.trim()} onClick={goMatch}>
+                下一步
+              </Button>
+            </div>
+          </div>
+
+          {onManualAdd && (
+            <div className="text-center">
+              <button type="button" className="text-xs font-medium text-ocean-600 hover:underline" onClick={onManualAdd}>
+                只加一个词？手动添加
+              </button>
             </div>
           )}
         </div>
