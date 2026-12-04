@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { buildings, dailyStats, decks, players, wordProgress, words } from "@/db/schema";
 import { and, asc, desc, eq, gte, lte, ne, sql } from "drizzle-orm";
 import { LOGIN_REWARD, levelFromXp } from "@/lib/game/economy";
-import type { DashboardData, DailyStatPoint, StatsData, WeakWord, WordStatus } from "@/lib/types";
+import type { DashboardData, DailyStatPoint, KnownWord, StatsData, WeakWord, WordStatus } from "@/lib/types";
 import { dateKey, shiftDateKey, shortDateLabel } from "@/lib/utils";
 import { islandProgress } from "./island";
 import { bumpDaily, effectiveStreak, ensureSeeded, getPlayer, getTodayStats, lockPlayer, snapshot } from "./player";
@@ -20,11 +20,14 @@ export async function getDashboard(): Promise<DashboardData> {
   const [dueRow] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(wordProgress)
-    .where(and(eq(wordProgress.userId, uid), ne(wordProgress.status, "new"), lte(wordProgress.nextReviewAt, now)));
+    .where(and(eq(wordProgress.userId, uid), ne(wordProgress.status, "new"), eq(wordProgress.known, false), lte(wordProgress.nextReviewAt, now)));
   const [progressRow] = await db
     .select({
       learned: sql<number>`count(*) filter (where ${wordProgress.status} <> 'new')::int`,
       mastered: sql<number>`count(*) filter (where ${wordProgress.status} = 'mastered')::int`,
+      // 已标熟悉的新词（Issue #98）：有进度行但从未学过，newAvailable 里要扣掉，
+      // 否则首页会把它们算成可学新词（createSession 的新词抽样已排除它们）
+      knownNew: sql<number>`count(*) filter (where ${wordProgress.status} = 'new' and ${wordProgress.known})::int`,
     })
     .from(wordProgress)
     .where(eq(wordProgress.userId, uid));
@@ -39,7 +42,7 @@ export async function getDashboard(): Promise<DashboardData> {
       kind: decks.kind,
       total: sql<number>`count(${words.id})::int`,
       learned: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new')::int`,
-      due: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new' and ${wordProgress.nextReviewAt} <= now())::int`,
+      due: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new' and ${wordProgress.nextReviewAt} <= now() and not ${wordProgress.known})::int`,
     })
     .from(decks)
     .leftJoin(words, eq(words.deckId, decks.id))
@@ -63,7 +66,7 @@ export async function getDashboard(): Promise<DashboardData> {
       xpEarned: todayStats.xpEarned,
     },
     dueCount: dueRow?.count ?? 0,
-    newAvailable: Math.max(0, (wordsRow?.count ?? 0) - learned),
+    newAvailable: Math.max(0, (wordsRow?.count ?? 0) - learned - (progressRow?.knownNew ?? 0)),
     tasks,
     achievements,
     island: islandProgress(
@@ -154,8 +157,8 @@ export async function getStats(): Promise<StatsData> {
   const in24h = new Date(now.getTime() + 24 * 3600 * 1000);
   const [reviewRow] = await db
     .select({
-      dueNow: sql<number>`count(*) filter (where ${wordProgress.status} <> 'new' and ${wordProgress.nextReviewAt} <= ${now.toISOString()}::timestamptz)::int`,
-      upcoming: sql<number>`count(*) filter (where ${wordProgress.status} <> 'new' and ${wordProgress.nextReviewAt} > ${now.toISOString()}::timestamptz and ${wordProgress.nextReviewAt} <= ${in24h.toISOString()}::timestamptz)::int`,
+      dueNow: sql<number>`count(*) filter (where ${wordProgress.status} <> 'new' and not ${wordProgress.known} and ${wordProgress.nextReviewAt} <= ${now.toISOString()}::timestamptz)::int`,
+      upcoming: sql<number>`count(*) filter (where ${wordProgress.status} <> 'new' and not ${wordProgress.known} and ${wordProgress.nextReviewAt} > ${now.toISOString()}::timestamptz and ${wordProgress.nextReviewAt} <= ${in24h.toISOString()}::timestamptz)::int`,
     })
     .from(wordProgress)
     .where(eq(wordProgress.userId, uid));
@@ -174,7 +177,7 @@ export async function getStats(): Promise<StatsData> {
     })
     .from(words)
     .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(eq(words.userId, uid), ne(wordProgress.status, "new")))
+    .where(and(eq(words.userId, uid), eq(wordProgress.known, false), ne(wordProgress.status, "new")))
     .orderBy(desc(wordProgress.wrongCount), asc(wordProgress.proficiency))
     .limit(12);
   const weakWords: WeakWord[] = weakRows.map((r) => ({
@@ -187,6 +190,28 @@ export async function getStats(): Promise<StatsData> {
     correctCount: r.correctCount,
   }));
 
+  // 熟悉的词（Issue #98）：已标熟悉、永久退出复习的词，统计页列出、可逐个恢复复习
+  const knownRows = await db
+    .select({
+      id: words.id,
+      word: words.word,
+      meaning: words.meaning,
+      status: wordProgress.status,
+      proficiency: wordProgress.proficiency,
+    })
+    .from(words)
+    .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
+    .where(and(eq(words.userId, uid), eq(wordProgress.known, true)))
+    .orderBy(asc(words.word))
+    .limit(100);
+  const knownWords: KnownWord[] = knownRows.map((r) => ({
+    id: r.id,
+    word: r.word,
+    meaning: r.meaning,
+    status: r.status as WordStatus,
+    proficiency: r.proficiency,
+  }));
+
   const snap = snapshot(player);
   snap.streak = effectiveStreak(player, today);
 
@@ -195,6 +220,7 @@ export async function getStats(): Promise<StatsData> {
     series,
     heatmap,
     weakWords,
+    knownWords,
     statusCounts,
     totalWords,
     totalAnswered: player.totalAnswered,

@@ -236,6 +236,7 @@ describe("ECDICT 词典表（Issue #96）", () => {
     const migs = await db.execute<{ n: number }>(
       sql`select count(*)::int as n from drizzle.__drizzle_migrations`,
     );
-    expect(migs.rows[0]?.n).toBe(7);
+    // 0000–0006（#96 的 0006 在内）+ #98 新增的 0007（熟悉标志 known）；以后新增迁移时同步改这里
+    expect(migs.rows[0]?.n).toBe(8);
   });
 });

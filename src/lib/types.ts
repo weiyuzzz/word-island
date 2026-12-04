@@ -14,6 +14,8 @@ export interface BackupWordProgress {
   wrongCount: number;
   lapses: number;
   intervalMinutes: number;
+  /** 熟悉程度（Issue #98）：known=true 的词永久退出复习；旧备份缺失时按 false 处理 */
+  known?: boolean;
   lastReviewedAt: string | null;
   nextReviewAt: string | null;
   firstLearnedAt: string | null;
@@ -413,11 +415,21 @@ export interface WeakWord {
   correctCount: number;
 }
 
+/** 已标熟悉、永久退出复习的词（Issue #98），统计页列出、可逐个恢复复习 */
+export interface KnownWord {
+  id: number;
+  word: string;
+  meaning: string;
+  status: WordStatus;
+  proficiency: number;
+}
+
 export interface StatsData {
   player: PlayerSnapshot;
   series: DailyStatPoint[];
   heatmap: DailyStatPoint[];
   weakWords: WeakWord[];
+  knownWords: KnownWord[];
   statusCounts: Record<WordStatus, number>;
   totalWords: number;
   totalAnswered: number;

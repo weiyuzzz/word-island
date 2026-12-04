@@ -30,6 +30,8 @@ export interface StudyProgress {
   dictLocalWrong: boolean;
   dictIndex: number;
   assessedIndex: number | null;
+  /** 熟悉程度（Issue #98）：本题已标过熟悉程度（每题只标一次） */
+  familiarityIndex: number | null;
 }
 
 export interface StudyResumeSnapshot {
@@ -55,6 +57,7 @@ export function initialStudyProgress(): StudyProgress {
     dictLocalWrong: false,
     dictIndex: 0,
     assessedIndex: null,
+    familiarityIndex: null,
   };
 }
 
