@@ -174,26 +174,28 @@ describe("httpGet 错误不再含完整 URL / 密钥（#3 与 #21 联合验收�
 describe("currentUserId 会话校验（__setUserForTest 模拟）", () => {
   beforeEach(() => resetRateLimitsForTest());
   afterEach(async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     __setUserForTest(null);
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
   it("未登录抛未登录（伪造 cookie 的场景由路由/动作层复用同一路径）", async () => {
-    const { __setUserForTest, currentUserId } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
+    const { currentUserId } = await import("../session");
     __setUserForTest(null);
     await expect(currentUserId()).rejects.toThrow("未登录");
   });
 
   it("已登录返回用户 id", async () => {
-    const { __setUserForTest, currentUserId } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
+    const { currentUserId } = await import("../session");
     __setUserForTest(42);
     await expect(currentUserId()).resolves.toBe(42);
   });
 
   it("未登录调用 AI 入口返回未授权，不触及 AI 上游", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { analyzeSentenceAIAction } = await import("../actions");
     const fetchMock = vi.fn(async () => {
       throw new Error("must not call upstream");
@@ -207,7 +209,7 @@ describe("currentUserId 会话校验（__setUserForTest 模拟）", () => {
   });
 
   it("已登录调用 AI 入口正常解析且只扣一次配额", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { analyzeSentenceAIAction } = await import("../actions");
     const { aiDailyQuota } = await import("../rate-limit");
     vi.stubEnv("AI_API_KEY", "test-key");
@@ -227,7 +229,7 @@ describe("currentUserId 会话校验（__setUserForTest 模拟）", () => {
   });
 
   it("已登录但当日配额用完时 AI 入口返回限流且不调上游", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { analyzeSentenceAIAction } = await import("../actions");
     const { aiDailyQuota } = await import("../rate-limit");
     vi.stubEnv("AI_API_KEY", "test-key");
@@ -247,7 +249,7 @@ describe("currentUserId 会话校验（__setUserForTest 模拟）", () => {
   });
 
   it("上游失败（500）不扣配额：失败后当日已用仍为 0", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { analyzeSentenceAIAction } = await import("../actions");
     const { aiDailyQuota } = await import("../rate-limit");
     vi.stubEnv("AI_API_KEY", "test-key");
@@ -266,7 +268,7 @@ describe("currentUserId 会话校验（__setUserForTest 模拟）", () => {
   });
 
   it("上游超时/网络异常不扣配额", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { analyzeSentenceAIAction } = await import("../actions");
     const { aiDailyQuota } = await import("../rate-limit");
     vi.stubEnv("AI_API_KEY", "test-key");
@@ -283,7 +285,7 @@ describe("currentUserId 会话校验（__setUserForTest 模拟）", () => {
   });
 
   it("AI 未配置不扣配额", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { analyzeSentenceAIAction } = await import("../actions");
     const { aiDailyQuota } = await import("../rate-limit");
     vi.stubEnv("AI_API_KEY", "");
@@ -303,12 +305,12 @@ describe("currentUserId 会话校验（__setUserForTest 模拟）", () => {
 describe("/api/tts 路由鉴权与限流", () => {
   beforeEach(() => resetRateLimitsForTest());
   afterEach(async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     __setUserForTest(null);
   });
 
   it("未登录返回 401，不查库不调上游", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { NextRequest } = await import("next/server");
     const { GET } = await import("../../app/api/tts/route");
     __setUserForTest(null);
@@ -318,7 +320,7 @@ describe("/api/tts 路由鉴权与限流", () => {
   });
 
   it("已登录但用户维度超限返回 429 且带 Retry-After", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { NextRequest } = await import("next/server");
     const { GET } = await import("../../app/api/tts/route");
     const { ttsUserLimiter } = await import("../rate-limit");
@@ -330,7 +332,7 @@ describe("/api/tts 路由鉴权与限流", () => {
   });
 
   it("空 word 直接 400 且不消耗用户/IP 配额", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { NextRequest } = await import("next/server");
     const { GET } = await import("../../app/api/tts/route");
     const { ttsIpLimiter, ttsUserLimiter } = await import("../rate-limit");
@@ -343,7 +345,7 @@ describe("/api/tts 路由鉴权与限流", () => {
   });
 
   it("超长 word（65 字符）直接 400 且不消耗配额", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { NextRequest } = await import("next/server");
     const { GET } = await import("../../app/api/tts/route");
     const { ttsUserLimiter } = await import("../rate-limit");
@@ -354,7 +356,7 @@ describe("/api/tts 路由鉴权与限流", () => {
   });
 
   it("纯标点 word（归一化后为空）直接 400 且不消耗配额", async () => {
-    const { __setUserForTest } = await import("../session");
+    const { __setUserForTest } = await import("../test-session");
     const { NextRequest } = await import("next/server");
     const { GET } = await import("../../app/api/tts/route");
     const { ttsUserLimiter } = await import("../rate-limit");

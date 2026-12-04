@@ -4,7 +4,7 @@ import { db, pool } from "@/db";
 import { explorationEvents, explorations, inventory, users, wordProgress, words } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { finishExploration, getMapState, resolveEvent, startExploration } from "../exploration";
 import { buyItem, claimQuest, getQuestViews, getShopState } from "../quests";
 import { getGarden } from "../garden";

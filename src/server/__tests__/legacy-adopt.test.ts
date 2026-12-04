@@ -5,7 +5,7 @@ import { db, pool } from "@/db";
 import { dailyStats, decks, players, studySessions, wordProgress, words } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, getTodayStats, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { createSession, finishSession, submitAnswer } from "../study";
 import { dateKey } from "@/lib/utils";
 

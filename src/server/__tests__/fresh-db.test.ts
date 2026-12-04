@@ -7,7 +7,7 @@ import { claimLoginReward } from "../dashboard";
 import { ensureTodayRaid, getRaidDetail, resolveRaidWave } from "../island-raid";
 import { ensureSeeded, getPlayer, getTodayStats, resetSeededFlagForTest } from "../player";
 import { finishArticle, getReadingToday, saveHighlight, saveNote, saveProgress } from "../reading";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { createSession, finishSession, submitAnswer } from "../study";
 import { claimTask } from "../tasks";
 import { dateKey } from "@/lib/utils";

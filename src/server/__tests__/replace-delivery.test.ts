@@ -6,7 +6,7 @@ import { dateKey } from "@/lib/utils";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
 import { replaceDelivery, saveProgress, type DeliveryView } from "../reading";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 
 /**
  * #27（P2）：replaceDelivery 并发替换可能丢槽位 —— 回归保障。

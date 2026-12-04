@@ -40,13 +40,13 @@ import { ensureSeeded, resetSeededFlagForTest } from "../player";
 import {
   LEGACY_ADMIN_GATE_COOKIE,
   SESSION_COOKIE,
-  __setUserForTest,
   createSession,
   markSessionAdminVerified,
   sessionCookieOptions,
   shouldUseSecureCookies,
   verifyPassword,
 } from "../session";
+import { __setUserForTest } from "../test-session";
 import { adminLoginAction } from "../actions";
 
 async function resetDb() {
