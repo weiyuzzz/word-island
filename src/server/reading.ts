@@ -118,6 +118,14 @@ interface CandidateRow {
   vocabIndex: Record<string, number>;
 }
 
+/**
+ * 候选文章池上限（Issue #25）：loadCandidates 原先无 limit，全表扫描后内存
+ * 过滤；articles 是全局共享池（无 userId 列），按用户过滤不适用，改为按
+ * id 倒序取最近 N 篇兜底。当前池子很小（几十篇），500 是宽松上限，只防
+ * 未来池子膨胀后无界扫描；三槽位生成器各自再做内存筛选。
+ */
+const LOAD_CANDIDATES_LIMIT = 500;
+
 async function loadCandidates(excludeIds: number[], onlyNews: boolean): Promise<CandidateRow[]> {
   const notExpired = or(isNull(articles.expiresAt), sql`${articles.expiresAt} > now()`);
   const conds = [notExpired!];
@@ -135,7 +143,9 @@ async function loadCandidates(excludeIds: number[], onlyNews: boolean): Promise<
       vocabIndex: articles.vocabIndex,
     })
     .from(articles)
-    .where(and(...conds));
+    .where(and(...conds))
+    .orderBy(desc(articles.id))
+    .limit(LOAD_CANDIDATES_LIMIT);
 }
 
 async function insertDelivery(uid: number, article: CandidateRow, slot: ReadingSlot, today: string, reason: string): Promise<DeliveryView> {
