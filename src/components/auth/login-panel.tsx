@@ -128,7 +128,7 @@ export function LoginPanel() {
           {mode === "register" && (
             <p className="mt-4 flex items-start gap-1.5 rounded-xl bg-ocean-50 px-3 py-2 text-xs leading-relaxed text-ocean-700">
               <Sprout className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              注册后会获得独立的词库与学习进度；第一个注册的账号自动成为管理员，并接管升级前遗留的数据。
+              注册后会获得独立的词库与学习进度。
             </p>
           )}
         </div>
