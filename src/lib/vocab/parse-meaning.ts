@@ -1,5 +1,5 @@
 /**
- * 已匹配释义按词性分行（Issue #112）。
+ * 已匹配释义按词性分行（Issue #112；Issue #118 词卡复用同一解析）。
  *
  * 存储格式：translation 原串，多词性段之间用字面 `\n`（反斜杠 + n 两个字符）
  * 连接；个别旧数据里也可能是真换行。解析时两种分隔都认，拼回时一律用
@@ -14,9 +14,10 @@ export interface MeaningSegment {
   meaning: string;
 }
 
-/** 段首可识别的词性标记（字母 + 点号；斜杠组合如 n./v. 也接受） */
+/** 段首可识别的词性标记（字母 + 点号；斜杠 / & 组合如 n./v. 也接受） */
 const POS_TAGS = new Set([
   "a",
+  "ad",
   "adj",
   "adv",
   "n",
@@ -28,13 +29,24 @@ const POS_TAGS = new Set([
   "pron",
   "num",
   "art",
+  "comb",
   "interj",
+  "int",
   "aux",
+  "modal",
+  "phr",
   "pl",
   "abbr",
+  "inf",
+  "pp",
+  "pref",
+  "pres",
+  "past",
+  "suf",
+  "suff",
 ]);
 
-const POS_RE = /^((?:[A-Za-z]+\.?)(?:\/[A-Za-z]+\.?)*\.)\s*/;
+const POS_RE = /^((?:[A-Za-z]+\.?)(?:[/&][A-Za-z]+\.?)*\.)\s*/;
 
 /** 从一段释义开头提取词性标记；没有可识别标记时整段作为中文意思保留。 */
 function splitSegment(segment: string): MeaningSegment {
@@ -43,7 +55,7 @@ function splitSegment(segment: string): MeaningSegment {
   const tag = m[1]!;
   const parts = tag
     .slice(0, -1)
-    .split("/")
+    .split(/[/&]/)
     .map((p) => p.replace(/\.$/, "").toLowerCase());
   if (!parts.every((p) => POS_TAGS.has(p))) {
     return { pos: null, meaning: segment };

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, Eraser, Highlighter, NotebookPen, Plus, Sparkles, Volume2, X } from "lucide-react";
 import { Button, FamiliarityTag, Modal, Pill, SpeakButton, speak, useToast } from "@/components/ui";
 import { cn, normalizeWord } from "@/lib/utils";
+import { parseMeaning } from "@/lib/vocab/parse-meaning";
 import { NOTE_TYPE_LABEL, baseWord, looksLikeLongSentence, tokenizeParagraph, type NoteType } from "@/lib/reading/text";
 import { addReadingWordAction, analyzeSentenceAIAction, deleteNoteAction, finishArticleAction, lookupWordAction, noteFamiliarityAction, removeHighlightAction, saveHighlightAction, saveNoteAction, saveReadingProgressAction } from "@/server/actions";
 import type { ArticleView, FinishResult, LookupResult } from "@/server/reading";
@@ -60,6 +61,10 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
   const paragraphs = article.paragraphs;
   const tokens = useMemo(() => paragraphs.map((p) => tokenizeParagraph(p)), [paragraphs]);
   const known = initial.known;
+
+  // 词卡释义按词性分行（#118）：复用 #112 的共享解析 parseMeaning，
+  // ECDICT 释义含字面 `\n`，直接渲染会原样显示。
+  const meaningLines = wordPopover?.data ? parseMeaning(wordPopover.data.meaning) : [];
 
   const setCurrent = useCallback((i: number) => {
     if (i > currentRef.current) {
@@ -256,7 +261,7 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
     setWordPopover({ ...popover, loading: true });
     const res = await addReadingWordAction({ word: d.word || popover.word, meaning: d.meaning, phonetic: d.phonetic, pos: d.pos, example: selection?.text && !selection.text.includes(" ") ? `${selection.text}（《${article.title}》）` : "" });
     if (res.ok) {
-      toast({ kind: "success", title: `已收进「拾词」`, description: "明天就会出现在学习队列里" });
+      toast({ kind: "success", title: `已收进采集箱`, description: "去采集箱审核后进词库" });
       setWordPopover(null);
     } else {
       setWordPopover({ ...popover, loading: false });
@@ -509,9 +514,30 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
                 <span className="text-slate-400">查词中…</span>
               ) : wordPopover.data ? (
                 <>
-                  {wordPopover.data.pos && <span className="mr-1 text-xs italic text-slate-400">{wordPopover.data.pos}</span>}
-                  {wordPopover.data.meaning || "（无释义）"}
-                  {wordPopover.data.meaningLang === "en" && <span className="ml-1 text-[10px] text-slate-400">英英</span>}
+                  {meaningLines.length === 0 ? (
+                    <>
+                      （无释义）
+                      {wordPopover.data.meaningLang === "en" && <span className="ml-1 text-[10px] text-slate-400">英英</span>}
+                    </>
+                  ) : meaningLines.length === 1 ? (
+                    <>
+                      {(meaningLines[0].pos ?? wordPopover.data.pos) && (
+                        <span className="mr-1 text-xs italic text-slate-400">{meaningLines[0].pos ?? wordPopover.data.pos}</span>
+                      )}
+                      {meaningLines[0].meaning}
+                      {wordPopover.data.meaningLang === "en" && <span className="ml-1 text-[10px] text-slate-400">英英</span>}
+                    </>
+                  ) : (
+                    <>
+                      {meaningLines.map((line, i) => (
+                        <div key={i}>
+                          {line.pos && <span className="mr-1 text-xs italic text-slate-400">{line.pos}</span>}
+                          {line.meaning}
+                        </div>
+                      ))}
+                      {wordPopover.data.meaningLang === "en" && <span className="ml-1 text-[10px] text-slate-400">英英</span>}
+                    </>
+                  )}
                 </>
               ) : (
                 <span className="text-slate-400">词典里没查到，可以在下方手动录入</span>
@@ -522,7 +548,7 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
                 <Pill tone="leaf">已在词库 · {wordPopover.data.status === "mastered" ? "已掌握" : wordPopover.data.status === "new" ? "未学" : "学习中"}</Pill>
               ) : (
                 <Button size="sm" variant="soft" icon={<Plus className="h-4 w-4" />} loading={wordPopover.loading && !wordPopover.data} onClick={() => void addWord(wordPopover)} disabled={!wordPopover.data}>
-                  收进拾词
+                  收进采集箱
                 </Button>
               )}
               <button onClick={() => setWordPopover(null)} className="grid h-8 w-8 place-items-center rounded-full text-slate-400 hover:bg-slate-100">
