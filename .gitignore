@@ -26,3 +26,6 @@ map.yaml
 .DS_Store
 .vscode/
 .idea/
+
+# 本地备份（scripts/backup.sh 默认输出目录，含全部用户数据，请勿提交）
+backups/

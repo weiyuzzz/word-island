@@ -114,7 +114,14 @@ cloudflared tunnel --url http://localhost:3000
 
 ## 备份
 
-词库页右上角有「导出进度」，会下载包含玩家档案、全部词库及单词、已解锁成就与每日汇总统计的 JSON；**注意：导出不含逐词学习进度**（每个词的熟练度、复习计划等 `wordProgress` 数据不在导出内），恢复后需重新排期。建议定期导出一份。Docker 方案也可以直接备份 `pgdata` 卷。
+生产备份（定时、保留策略、异地拷贝、恢复演练、回滚）见
+[`docs/backup.md`](backup.md)，用 `scripts/backup.sh` 做 `pg_dump`
+整库备份，可选再打包 `pgdata` 卷。
+
+词库页右上角还有「导出进度」，会下载包含玩家档案、全部词库及单词、
+已解锁成就与每日汇总统计的 JSON；自备份 v2（Issue #14）起，导出已包含
+逐词学习进度（`wordProgress` / `reviewLogs` / `studySessions` 等 SRS
+核心数据），可作为单账号手动导出的补充，但不能替代整库 `pg_dump`。
 
 ## 更新版本
 
