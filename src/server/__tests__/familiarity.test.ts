@@ -6,7 +6,7 @@ import type { QuestionRecord } from "@/lib/types";
 import { createUserAccount } from "../auth";
 import { getStats } from "../dashboard";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { countDue, createSession, restoreKnownWord, selfAssess, setFamiliarity, submitAnswer } from "../study";
 
 /**

@@ -4,7 +4,7 @@ import { db, pool } from "@/db";
 import { inventory, players } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { buyItem, getShopState } from "../quests";
 
 // MF-1（#28 评审 must-fix）兜底路径测试：buyItem 事务提交后，getShopState()

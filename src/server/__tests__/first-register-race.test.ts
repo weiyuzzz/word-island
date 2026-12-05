@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 
 async function resetDb() {
   // 与 flow.test.ts 相同的清空方式：先建表再清空

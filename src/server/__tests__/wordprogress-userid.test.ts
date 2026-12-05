@@ -4,7 +4,7 @@ import { db, pool } from "@/db";
 import { explorationEvents, studySessions, wordProgress, words } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { createSession, submitAnswer } from "../study";
 import { resolveEvent, startExploration } from "../exploration";
 import type { EventPayload } from "@/lib/game/model";

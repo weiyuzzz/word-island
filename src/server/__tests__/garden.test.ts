@@ -4,7 +4,7 @@ import { db, pool } from "@/db";
 import { decks, wordProgress, words } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { getGarden } from "../garden";
 
 async function resetDb() {

@@ -5,15 +5,17 @@ import { sessions } from "@/db/schema";
 import { createUserAccount, listUsersForAdmin } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
 import {
-  __setAdminVerifiedUntilForTest,
-  __setSessionTokenForTest,
-  __setUserForTest,
   confirmAdminPassword,
   isAdminGateVerified,
   isSessionAdminGateVerified,
   markSessionAdminVerified,
   requireAdminGate,
 } from "../session";
+import {
+  __setAdminVerifiedUntilForTest,
+  __setSessionTokenForTest,
+  __setUserForTest,
+} from "../test-session";
 
 /**
  * Issue #10 验收：管理员 Gate 改为真正的二次验证。
