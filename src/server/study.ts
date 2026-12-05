@@ -183,24 +183,12 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
       .limit(size);
     if (wrongRows.length === 0) throw new Error("还没有错题记录：先正常练习，答错的单词会出现在这里。");
     selected = wrongRows.map((r) => ({ w: r.w, status: r.p.status as WordStatus, proficiency: r.p.proficiency }));
-  } else if (input.kind === "review") {
+  } else if (input.kind === "review" || input.kind === "review_dictation") {
     if (due.length === 0) throw new Error("当前没有需要复习的单词，先去学习新词吧！");
     selected = due.slice(0, size);
-  } else if (input.kind === "new") {
+  } else if (input.kind === "new" || input.kind === "new_dictation") {
     if (fresh.length === 0) throw new Error("这个词库的单词都已经学过了，去复习或导入新词吧！");
     selected = fresh.slice(0, size);
-  } else if (input.kind === "mixed_dictation") {
-    // 纯听写：选词严格限定为「待复习 + 新词」组合，不足时也不借未到期的复习词兜底
-    const reviewCount = Math.min(due.length, Math.ceil(size * 0.6));
-    const newCount = Math.min(fresh.length, size - reviewCount);
-    selected = [...due.slice(0, reviewCount), ...fresh.slice(0, newCount)];
-    if (selected.length < size) {
-      const extraDue = due.slice(reviewCount, reviewCount + (size - selected.length));
-      selected.push(...extraDue);
-    }
-    if (selected.length === 0) {
-      throw new Error("当前没有待复习或新词，先去导入新词或稍后再来吧！");
-    }
   } else {
     const reviewCount = Math.min(due.length, Math.ceil(size * 0.6));
     const newCount = Math.min(fresh.length, size - reviewCount);
@@ -244,9 +232,9 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
     .orderBy(sql`random()`)
     .limit(80);
 
-  // 各题型的强制模式：dictation / wrong_dictation / mixed_dictation 均为整组纯拼写听写
+  // 各题型的强制模式：dictation / wrong_dictation / review_dictation / new_dictation 均为整组纯拼写听写
   const forceModes: (QuizMode | undefined)[] = selected.map(() => {
-    if (input.kind === "dictation" || input.kind === "wrong_dictation" || input.kind === "mixed_dictation") return "dictation";
+    if (input.kind === "dictation" || input.kind === "wrong_dictation" || input.kind === "review_dictation" || input.kind === "new_dictation") return "dictation";
     return undefined;
   });
   const questions = selected.map((s, i) => buildQuestion(s.w, s.status, pool, forceModes[i]));

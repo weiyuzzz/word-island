@@ -184,9 +184,9 @@ describe("Issue #61：错词池口径（自评遗忘 / 保卫战 / 拼写锁定�
     expect(gradeAnswer(false, "spelling", 1000)).toBe(0);
     expect(gradeAnswer(false, "dictation", 1000)).toBe(0);
 
-    // 集成：纯听写会话答错一题
+    // 集成：全部听写会话答错一题
     const wrongBefore = await countDue(null);
-    const session = await createSession({ deckId: null, kind: "mixed_dictation", size: 5 });
+    const session = await createSession({ deckId: null, kind: "dictation", size: 5 });
     expect(session.questions).toHaveLength(5);
     expect(session.questions.every((q) => q.mode === "dictation")).toBe(true);
     const [stored] = await db.select().from(studySessions).where(eq(studySessions.id, session.id));
@@ -245,7 +245,7 @@ describe("Issue #61：错词池口径（自评遗忘 / 保卫战 / 拼写锁定�
 
   it("#39 拼写错计入总错误数（听写会话 2 错 3 对）", async () => {
     const playerBefore = await getPlayer();
-    const session = await createSession({ deckId: null, kind: "mixed_dictation", size: 5 });
+    const session = await createSession({ deckId: null, kind: "dictation", size: 5 });
     expect(session.questions).toHaveLength(5);
     const [stored] = await db.select().from(studySessions).where(eq(studySessions.id, session.id));
     for (let i = 0; i < 5; i++) {
