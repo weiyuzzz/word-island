@@ -119,12 +119,13 @@ interface CandidateRow {
 }
 
 /**
- * 候选文章池上限（Issue #25）：loadCandidates 原先无 limit，全表扫描后内存
- * 过滤；articles 是全局共享池（无 userId 列），按用户过滤不适用，改为按
- * id 倒序取最近 N 篇兜底。当前池子很小（几十篇），500 是宽松上限，只防
- * 未来池子膨胀后无界扫描；三槽位生成器各自再做内存筛选。
+ * 候选文章池上限（Issue #25，取值见 Issue #104）：loadCandidates 原先无 limit，
+ * 全表扫描后内存过滤；articles 是全局共享池（无 userId 列），按用户过滤不适用，
+ * 改为按 id 倒序取最近 N 篇兜底。当前池子很小（几十篇），200 是宽松上限，只防
+ * 未来池子膨胀后无界扫描；三槽位生成器各自再做内存筛选。取值依据：#46 实测
+ * 100k 篇时 LIMIT 200 为 1.69ms（无 LIMIT 时 464ms）；Perez 2026-12-05 定为 200。
  */
-const LOAD_CANDIDATES_LIMIT = 500;
+export const LOAD_CANDIDATES_LIMIT = 200;
 
 async function loadCandidates(excludeIds: number[], onlyNews: boolean): Promise<CandidateRow[]> {
   const notExpired = or(isNull(articles.expiresAt), sql`${articles.expiresAt} > now()`);
