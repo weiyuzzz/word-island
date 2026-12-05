@@ -13,19 +13,21 @@
 
 ## 快速开始
 
+脚本在仓库里没有执行权限（100644），统一用 `bash` 调用。
+
 ```bash
 # Docker 部署（树莓派方案一）：在宿主机上跑，对运行中的 db 服务 pg_dump
-./scripts/backup.sh --mode compose
+bash scripts/backup.sh --mode compose
 # 不用 Docker 的部署（树莓派方案二）：直连 DATABASE_URL
 # （DATABASE_URL 未设置时，脚本读仓库 .env 里的 DATABASE_URL 行；
 # 再未设置则用 PGDATABASE / PGUSER / PGHOST 等 libpq 环境变量）
-./scripts/backup.sh --mode direct
+bash scripts/backup.sh --mode direct
 # 不指定 --mode 时为 auto：docker compose 能连上 db 就用 compose，否则用 direct
-./scripts/backup.sh
+bash scripts/backup.sh
 # 同时再打包一份 pgdata 卷 tar（二级兜底，恢复仍以 pg_dump 为准）
-./scripts/backup.sh --include-volume
+bash scripts/backup.sh --include-volume
 # 只清理过期备份，不产生新备份
-./scripts/backup.sh --cleanup-only
+bash scripts/backup.sh --cleanup-only
 ```
 
 备份文件名：`<库名>-daily-YYYYMMDD-HHMMSS.dump`（如
@@ -40,7 +42,7 @@
 的文件名（先写临时文件，成功后再改名；临时文件由 trap 在任何退出
 路径清理，超期残留的临时文件也会被清理规则删掉）。
 
-常用环境变量（也可用同名命令行参数覆盖，见 `scripts/backup.sh --help`）：
+常用环境变量（也可用同名命令行参数覆盖，见 `bash scripts/backup.sh --help`）：
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
@@ -68,7 +70,7 @@
 ```bash
 crontab -e
 # 每天 03:00 备份一次（Docker 部署）
-0 3 * * * /home/pi/word-island/scripts/backup.sh --mode compose >> /var/log/word-island-backup.log 2>&1
+0 3 * * * /bin/bash /home/pi/word-island/scripts/backup.sh --mode compose >> /var/log/word-island-backup.log 2>&1
 # 不用 Docker 的部署：把 --mode compose 换成 --mode direct
 # （脚本从自身位置推导仓库根目录，cron 里不需要先 cd）
 ```
