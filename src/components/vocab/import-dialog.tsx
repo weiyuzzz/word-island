@@ -33,6 +33,14 @@ interface PendingRow {
 
 const inputCls = "h-9 w-full rounded-xl border border-slate-200 px-2.5 text-sm outline-none focus:border-ocean-400";
 
+/**
+ * 复核行（音标 + 词性）并排输入框共用的样式：与 inputCls 相同，但不含 w-full。
+ * cn 只是字符串拼接（不是 tailwind-merge），inputCls 里的 w-full 与词性框的
+ * w-20 / 音标框的 flex-1 同时存在时，Tailwind 生成顺序里 w-full 在后胜出，
+ * w-20 不生效、音标框也被挤小（Issue #107）。其他行继续用 inputCls，不动。
+ */
+const rowInputCls = "h-9 rounded-xl border border-slate-200 px-2.5 text-sm outline-none focus:border-ocean-400";
+
 export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onManualAdd }: Props) {
   const toast = useToast();
   const customDecks = decks.filter((d) => d.kind === "custom");
@@ -277,8 +285,8 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
                       </div>
                       <input value={r.meaning} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, meaning: e.target.value } : row)))} placeholder="中文释义 *" className={inputCls} />
                       <div className="flex gap-1.5">
-                        <input value={r.phonetic} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, phonetic: e.target.value } : row)))} placeholder="音标" className={cn(inputCls, "flex-1")} />
-                        <input value={r.pos} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, pos: e.target.value } : row)))} placeholder="词性" className={cn(inputCls, "w-20")} />
+                        <input value={r.phonetic} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, phonetic: e.target.value } : row)))} placeholder="音标" className={cn(rowInputCls, "min-w-0 flex-1")} />
+                        <input value={r.pos} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, pos: e.target.value } : row)))} placeholder="词性" className={cn(rowInputCls, "w-20 shrink-0")} />
                       </div>
                       <input value={r.example} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, example: e.target.value } : row)))} placeholder="英文例句（可选）" className={inputCls} />
                     </div>
@@ -410,7 +418,7 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
             <div className="mb-1.5 flex items-center justify-between">
               <label className="text-sm font-medium">或粘贴单词批量导入</label>
               <span className={cn("text-xs", pasteLines > PASTE_MAX_WORDS ? "font-semibold text-coral-500" : "text-slate-400")}>
-                {pasteLines > 0 ? `已输入 ${pasteLines} 行` : `每行一个单词，上限 ${PASTE_MAX_WORDS} 词`} · 释义自动匹配
+                {pasteLines > 0 ? `已输入 ${pasteLines} 行` : `每行一词，单次导入上限 ${PASTE_MAX_WORDS} 词`}
               </span>
             </div>
             <textarea
@@ -422,7 +430,7 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
             />
             <div className="mt-2 flex items-center justify-between gap-2">
               <span className="text-xs text-slate-400">只支持英文字母、连字符与撇号；超 {PASTE_MAX_WORDS} 词自动截断并提示；已匹配的词性、音标、中文释义、例句会自动填好。</span>
-              <Button variant="secondary" icon={<ArrowRight className="h-4 w-4" />} loading={pending} disabled={!pasteText.trim()} onClick={goMatch}>
+              <Button variant="secondary" icon={<ArrowRight className="h-4 w-4" />} className="shrink-0 whitespace-nowrap" loading={pending} disabled={!pasteText.trim()} onClick={goMatch}>
                 下一步
               </Button>
             </div>
