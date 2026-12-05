@@ -77,14 +77,15 @@ describe("批量粘贴自动匹配（Issue #97）", () => {
     expect(m.translation).toBe("这家酒店最多可容纳 500 位客人。");
   });
 
-  it("用户词库优先：其他词库的词用自定义释义与例句匹配", async () => {
+  it("用户词库不再进已匹配（Issue #112）：其他词库的词进跨词库跳过，附词库名", async () => {
     const r = await matchPastedWords(targetDeckId, "myword");
-    expect(r.matched).toHaveLength(1);
-    const m = r.matched[0]!;
-    expect(m.source).toBe("vocab");
-    expect(m.meaning).toBe("我的释义");
-    expect(m.example).toBe("My example.");
-    expect(m.phonetic).toBe("/maɪwɜːd/");
+    expect(r.matched).toEqual([]);
+    expect(r.unmatched).toEqual([]);
+    expect(r.duplicates).toEqual([]);
+    expect(r.crossDeckDuplicates).toHaveLength(1);
+    expect(r.crossDeckDuplicates[0]!.word).toBe("myword");
+    expect(r.crossDeckDuplicates[0]!.deckId).toBe(otherDeckId);
+    expect(r.crossDeckDuplicates[0]!.deckName).toBe("其他词库");
   });
 
   it("ECDICT 只有英文释义算未匹配：notrans 进待补充", async () => {
@@ -108,11 +109,13 @@ describe("批量粘贴自动匹配（Issue #97）", () => {
     expect(r.unmatched).toEqual([]);
   });
 
-  it("新建词库（deckId 为空）：跳过目标去重，仍可匹配", async () => {
+  it("新建词库（deckId 为空）：同样去重，全部命中算其他词库", async () => {
     const r = await matchPastedWords(null, "abandon\nserendipity");
     expect(r.duplicates).toEqual([]);
-    // abandon 在用户词库（播种的内置词）里，serendipity 在 ECDICT 里
-    expect(r.matched.map((m) => m.word).sort()).toEqual(["abandon", "serendipity"]);
+    // abandon 在用户词库（播种的内置词 + 目标词库预置行）里，全部算其他词库
+    expect(r.crossDeckDuplicates.map((d) => d.word)).toEqual(["abandon"]);
+    expect(r.crossDeckDuplicates[0]!.deckName).toBeTruthy();
+    expect(r.matched.map((m) => m.word)).toEqual(["serendipity"]);
   });
 
   it("粘贴流程全链路：截断 + 去重 + 非法拒 + 确认导入写库", async () => {

@@ -1,0 +1,79 @@
+/**
+ * 已匹配释义按词性分行（Issue #112）。
+ *
+ * 存储格式：translation 原串，多词性段之间用字面 `\n`（反斜杠 + n 两个字符）
+ * 连接；个别旧数据里也可能是真换行。解析时两种分隔都认，拼回时一律用
+ * 字面 `\n`，与现存储格式一致。
+ */
+
+/** 一行释义：词性小框 + 中文意思。无可识别词性标记时 pos 为 null。 */
+export interface MeaningSegment {
+  /** 词性标记（含点号，如 "n."），无可识别标记时为 null */
+  pos: string | null;
+  /** 中文意思（不含词性标记） */
+  meaning: string;
+}
+
+/** 段首可识别的词性标记（字母 + 点号；斜杠组合如 n./v. 也接受） */
+const POS_TAGS = new Set([
+  "a",
+  "adj",
+  "adv",
+  "n",
+  "v",
+  "vt",
+  "vi",
+  "prep",
+  "conj",
+  "pron",
+  "num",
+  "art",
+  "interj",
+  "aux",
+  "pl",
+  "abbr",
+]);
+
+const POS_RE = /^((?:[A-Za-z]+\.?)(?:\/[A-Za-z]+\.?)*\.)\s*/;
+
+/** 从一段释义开头提取词性标记；没有可识别标记时整段作为中文意思保留。 */
+function splitSegment(segment: string): MeaningSegment {
+  const m = POS_RE.exec(segment);
+  if (!m) return { pos: null, meaning: segment };
+  const tag = m[1]!;
+  const parts = tag
+    .slice(0, -1)
+    .split("/")
+    .map((p) => p.replace(/\.$/, "").toLowerCase());
+  if (!parts.every((p) => POS_TAGS.has(p))) {
+    return { pos: null, meaning: segment };
+  }
+  // 词性后无内容（如段本身就是 "n."）：仍保留词性，不丢内容
+  return { pos: tag, meaning: segment.slice(m[0].length) };
+}
+
+/**
+ * 按字面 `\n` 与真换行切段，每段拆出段首词性标记。
+ * 空段丢弃；整串为空时返回 []（调用方需要可编辑行时自行补一个空段）。
+ */
+export function parseMeaning(meaning: string): MeaningSegment[] {
+  if (!meaning) return [];
+  return meaning
+    .split(/\\n|\r\n|\r|\n/)
+    .map((s) => s.trim())
+    .filter((s) => s !== "")
+    .map(splitSegment);
+}
+
+/** 把各行拼回存储格式：字面 `\n` 连接；单段时原样返回。 */
+export function joinMeaning(segments: MeaningSegment[]): string {
+  return segments
+    .map((s) => (s.pos ? (s.meaning ? `${s.pos} ${s.meaning}` : s.pos) : s.meaning))
+    .filter((s) => s !== "")
+    .join("\\n");
+}
+
+/** 是否含至少一段非空中文意思（复核页“可导入”判断用：只剩词性标记不算）。 */
+export function hasMeaning(meaning: string): boolean {
+  return parseMeaning(meaning).some((s) => s.meaning.trim() !== "");
+}
