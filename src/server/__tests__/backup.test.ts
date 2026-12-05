@@ -19,7 +19,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { createSession, finishSession, submitAnswer } from "../study";
 import { exportProgress, importProgress } from "../backup";
 import type { ProgressBackup } from "@/lib/types";

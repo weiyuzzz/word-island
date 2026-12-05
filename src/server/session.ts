@@ -103,9 +103,10 @@ export async function destroySession(): Promise<void> {
   jar.delete(LEGACY_ADMIN_GATE_COOKIE);
 }
 
-/** 当前会话 token：测试环境没有 HTTP 请求上下文时可用 __setSessionTokenForTest 注入 */
+/** 当前会话 token：测试环境没有 HTTP 请求上下文时可用测试注入（见 test-session.ts） */
 async function currentSessionToken(): Promise<string | null> {
-  if (testSessionToken != null) return testSessionToken;
+  const testToken = getTestSessionToken();
+  if (testToken != null) return testToken;
   try {
     const jar = await cookies();
     return jar.get(SESSION_COOKIE)?.value ?? null;
@@ -133,18 +134,23 @@ export async function getSessionUser(): Promise<SessionUser | null> {
 }
 
 // ---------- 当前用户 ----------
+//
+// Issue #30：测试注入状态存在 globalThis 上，由仅测试导入的 test-session.ts
+// 写入；本模块只读下面两个键，绝不导入 test-session.ts，因此生产构建产物
+// 中不含测试后门标识。非测试环境（NODE_ENV !== "test"）
+// 一律视作未注入。
 
-let testUserId: number | null | undefined;
-let testSessionToken: string | null | undefined;
+const TEST_USER_ID_KEY = "__wiTestUserId";
+const TEST_SESSION_TOKEN_KEY = "__wiTestSessionToken";
 
-/** 仅供测试：没有 HTTP 请求上下文时固定当前用户 */
-export function __setUserForTest(userId: number | null): void {
-  testUserId = userId;
+function getTestUserId(): number | null | undefined {
+  if (process.env.NODE_ENV !== "test") return undefined;
+  return (globalThis as Record<string, unknown>)[TEST_USER_ID_KEY] as number | null | undefined;
 }
 
-/** 仅供测试：没有 HTTP 请求上下文时固定当前会话 token（与真实会话行对应） */
-export function __setSessionTokenForTest(token: string | null): void {
-  testSessionToken = token;
+function getTestSessionToken(): string | null | undefined {
+  if (process.env.NODE_ENV !== "test") return undefined;
+  return (globalThis as Record<string, unknown>)[TEST_SESSION_TOKEN_KEY] as string | null | undefined;
 }
 
 /**
@@ -155,6 +161,7 @@ export function __setSessionTokenForTest(token: string | null): void {
  * 登出与改密页渲染不走这里，不受影响。
  */
 export async function currentUserId(opts: { allowPendingPasswordChange?: boolean } = {}): Promise<number> {
+  const testUserId = getTestUserId();
   if (testUserId != null) {
     if (!opts.allowPendingPasswordChange) {
       const [row] = await db
@@ -224,11 +231,6 @@ export async function markSessionAdminVerified(token: string): Promise<void> {
     .update(sessions)
     .set({ adminVerifiedUntil: new Date(Date.now() + ADMIN_GATE_TTL_MS) })
     .where(eq(sessions.token, token));
-}
-
-/** 仅供测试：直接改写某会话的二次验证有效期（用于验证过期逻辑） */
-export async function __setAdminVerifiedUntilForTest(token: string, until: Date | null): Promise<void> {
-  await db.update(sessions).set({ adminVerifiedUntil: until }).where(eq(sessions.token, token));
 }
 
 /**

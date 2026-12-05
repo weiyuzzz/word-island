@@ -5,7 +5,7 @@ import { players, reviewLogs, studySessions, wordProgress } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, getPlayer, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { countDue, createSession, finishSession, submitAnswer } from "../study";
 import { buildAt, getIsland, upgradeBuilding } from "../island";
 import { claimTask, getDailyTasks } from "../tasks";

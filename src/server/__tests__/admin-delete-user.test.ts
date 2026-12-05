@@ -18,7 +18,8 @@ import {
 } from "@/db/schema";
 import { adminDeleteUser, createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest, confirmAdminPassword } from "../session";
+import { confirmAdminPassword } from "../session";
+import { __setUserForTest } from "../test-session";
 import { startExploration } from "../exploration";
 
 // adminDeleteUser 经 requireAdmin 鉴权，后者读 next/headers 的会话 cookie。

@@ -181,7 +181,7 @@ export async function buyItem(itemKey: string): Promise<{ coins: number; qty: nu
   const def = getItemDef(itemKey);
   if (!def) throw new Error("商品不存在");
   const uid = await currentUserId();
-  return db.transaction(async (tx) => {
+  const { coins, qty, level, ownedRows } = await db.transaction(async (tx) => {
     const player = await lockPlayer(tx, uid);
     const level = levelFromXp(player.xp).level;
     if (level < def.unlockLevel) throw new Error(`需要达到 Lv.${def.unlockLevel} 才能购买`);
@@ -201,12 +201,60 @@ export async function buyItem(itemKey: string): Promise<{ coins: number; qty: nu
       .where(eq(players.id, player.id))
       .returning();
 
-    const state = await getShopState();
-    return {
-      coins: updated.coins,
-      qty: (await tx.select().from(inventory).where(and(eq(inventory.userId, uid), eq(inventory.itemKey, itemKey))))[0]?.qty ?? 1,
-      item: state.items.find((i) => i.key === itemKey)!,
-      owned: state.owned,
-    };
+    const qty = (await tx.select().from(inventory).where(and(eq(inventory.userId, uid), eq(inventory.itemKey, itemKey))))[0]?.qty ?? 1;
+    // MF-1 兜底：事务内顺手读一份全量 inventory 快照（tx 内读对本事务可见）。
+    // 提交后重读若失败，用它构造返回，不再抛错。
+    const ownedRows = await tx.select().from(inventory).where(eq(inventory.userId, uid));
+    return { coins: updated.coins, qty, level, ownedRows };
   });
+
+  // #28：事务提交后再读商店状态。之前在事务内调 getShopState()，它走全局
+  // db 连接，读不到本事务未提交的 inventory 写入，返回的 owned 是购买前
+  // 的旧列表（qty 因走 tx 读所以正确）；提交后重读即为最新状态。
+  // 正常路径返回重读的 state.coins，与 owned 出自同一时刻、同一份响应自洽。
+  let state: Awaited<ReturnType<typeof getShopState>>;
+  try {
+    state = await getShopState();
+  } catch (err) {
+    // MF-1：购买已提交（金币已扣、物品已入库），此时重读失败绝不能再抛错——
+    // 否则调用方看到“购买失败”，重试唯一物品报“已经拥有”、重试消耗品会
+    // 重复扣费。用事务内快照兜底：coins 用事务值，owned 由快照行拼装，
+    // item 由 def 构造且 owned=qty。
+    console.warn("[buyItem] 提交后重读商店状态失败，用事务内快照兜底", err);
+    return {
+      coins,
+      qty,
+      item: {
+        key: def.key,
+        name: def.name,
+        description: def.description,
+        kind: def.kind,
+        rarity: def.rarity,
+        price: def.price,
+        unlockLevel: def.unlockLevel,
+        unique: def.unique,
+        effect: def.effect,
+        owned: qty,
+        affordable: coins >= def.price,
+        locked: level < def.unlockLevel,
+      },
+      owned: ownedRows.map((r) => {
+        const d = getItemDef(r.itemKey);
+        return {
+          key: r.itemKey,
+          qty: r.qty,
+          name: d?.name ?? r.itemKey,
+          description: d?.description ?? "",
+          effect: d?.effect ?? "",
+          kind: d?.kind ?? "tool",
+        };
+      }),
+    };
+  }
+  return {
+    coins: state.coins,
+    qty,
+    item: state.items.find((i) => i.key === itemKey)!,
+    owned: state.owned,
+  };
 }

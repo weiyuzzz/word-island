@@ -32,6 +32,39 @@ export const wordAudio = pgTable("word_audio", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("word_audio_key_accent_idx").on(t.wordKey, t.accent)]);
 
+// ---------- ECDICT 全局词典查询表（Issue #96） ----------
+
+/**
+ * ECDICT 英汉词典匹配库：独立的全局词典查询表，不进学习词库。
+ * - 全局共享：user_id 恒为 NULL，不按用户隔离；词典数据不计入任何学习统计
+ *   （词库总数 / 学习进度 / 复习计数都只读 words / word_progress 表）。
+ * - 数据源：skywind3000/ECDICT（MIT 许可证），ecdict.csv 由一次性导入脚本
+ *   写入，见 scripts/import-ecdict.ts 与 docs/dictionary.md。
+ * - word_key 为归一化小写词形（normalizeWord），唯一索引；查询时先试原形
+ *   key，再试词元 lemma，与 lookupWord 其余环节一致。
+ */
+export const dictionaryEntries = pgTable(
+  "dictionary_entries",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id"), // 全局共享：恒为 NULL
+    word: text("word").notNull(),
+    wordKey: text("word_key").notNull(),
+    phonetic: text("phonetic").notNull().default(""),
+    definition: text("definition").notNull().default(""), // 英文释义
+    translation: text("translation").notNull().default(""), // 中文翻译
+    pos: text("pos").notNull().default(""),
+    collins: integer("collins"), // 柯林斯星级 0-5，空 = 未标注
+    oxford: boolean("oxford").notNull().default(false), // 是否牛津 3000 核心词
+    tag: text("tag").notNull().default(""), // 考试标签，空格分隔
+    bnc: integer("bnc"), // BNC 词频顺序，空 = 未收录
+    frq: integer("frq"), // 当代语料库词频顺序，空 = 未收录
+    exchange: text("exchange").notNull().default(""), // 词形变化，/ 分隔
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("dictionary_entries_word_key_idx").on(t.wordKey)],
+);
+
 // ---------- 账号 ----------
 
 export const users = pgTable("users", {
@@ -132,6 +165,11 @@ export const wordProgress = pgTable(
     spellStreak: integer("spell_streak").notNull().default(0),
     reviewStreak: integer("review_streak").notNull().default(0),
     conquered: boolean("conquered").notNull().default(false),
+    // 熟悉程度（Issue #98）：known=true 的词永久退出全部复习队列——
+    // 与 #60 的 conquered 不同：conquered 是连对 5 次后 21 天再复查一次，
+    // known 是直接出局（复习抽样、错词池、待复习计数全部排除），
+    // 权重与攻克模型字段一律不动；统计页“恢复复习”可把 known 复位。
+    known: boolean("known").notNull().default(false),
     lapses: integer("lapses").notNull().default(0),
     intervalMinutes: integer("interval_minutes").notNull().default(0),
     lastReviewedAt: timestamp("last_reviewed_at", { withTimezone: true }),

@@ -6,7 +6,7 @@ import { dateKey } from "@/lib/utils";
 import { createUserAccount } from "../auth";
 import { ensureTodayRaid } from "../island-raid";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { finishExploration, startExploration } from "../exploration";
 
 async function resetDb() {

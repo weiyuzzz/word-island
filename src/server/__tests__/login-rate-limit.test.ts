@@ -3,7 +3,8 @@ import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { adminResetPassword, createUserAccount, loginUser } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest, confirmAdminPassword } from "../session";
+import { confirmAdminPassword } from "../session";
+import { __setUserForTest } from "../test-session";
 import { loginAction } from "../actions";
 import { schemas } from "../validate";
 import {

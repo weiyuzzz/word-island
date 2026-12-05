@@ -4,7 +4,8 @@ import { db, pool } from "@/db";
 import { sessions, users } from "@/db/schema";
 import { adminCreateUser, adminResetPassword, changePassword, createUserAccount, generateRandomPassword, listUsersForAdmin, loginUser, RANDOM_PASSWORD_LENGTH } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest, confirmAdminPassword } from "../session";
+import { confirmAdminPassword } from "../session";
+import { __setUserForTest } from "../test-session";
 import { adminCreateUserAction, createDeckAction, loginAction } from "../actions";
 import { createDeck } from "../vocab";
 

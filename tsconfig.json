@@ -8,6 +8,7 @@
     ],
     "allowJs": false,
     "skipLibCheck": true,
+    "allowImportingTsExtensions": true, // scripts/ 下的导入脚本用 Node 类型剥离直接运行，相对导入需带 .ts 后缀（Issue #96）
     "strict": true,
     "noEmit": true,
     "esModuleInterop": true,

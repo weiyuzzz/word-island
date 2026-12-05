@@ -16,7 +16,7 @@ import {
 } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { createSession, submitAnswer } from "../study";
 import { resolveEvent } from "../exploration";
 import { buildChallenge } from "@/lib/game/questions";

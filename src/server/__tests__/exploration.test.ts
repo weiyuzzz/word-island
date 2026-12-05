@@ -4,7 +4,7 @@ import { db, pool } from "@/db";
 import { explorationEvents, explorations, inventory, users, wordProgress, words } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { finishExploration, getMapState, resolveEvent, startExploration } from "../exploration";
 import { buyItem, claimQuest, getQuestViews, getShopState } from "../quests";
 import { getGarden } from "../garden";
@@ -155,6 +155,11 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
     const before = shop.coins;
     const bought = await buyItem("sailboat");
     expect(bought.coins).toBe(before - boat.price);
+    // #28：buyItem 返回的 owned 列表必须立即包含新购物品且 qty 正确，
+    // 无需再调 getShopState() 刷新；item.owned 也须是购买后的数量。
+    expect(bought.qty).toBe(1);
+    expect(bought.owned.some((o) => o.key === "sailboat" && o.qty === 1)).toBe(true);
+    expect(bought.item.owned).toBe(1);
     await expect(buyItem("sailboat")).rejects.toThrow("已经拥有");
 
     // 买船后港口解锁
@@ -163,7 +168,11 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
     expect(map.ownedItems.some((i) => i.key === "sailboat")).toBe(true);
 
     // 消耗品可重复购买，能量茶可让探索体力 +1
-    await buyItem("energy_tea");
+    const teaBought = await buyItem("energy_tea");
+    // #28：重复购买的消耗品，返回的 owned 列表也须立即反映最新 qty
+    expect(teaBought.qty).toBe(1);
+    expect(teaBought.owned.some((o) => o.key === "energy_tea" && o.qty === 1)).toBe(true);
+    expect(teaBought.owned.some((o) => o.key === "sailboat" && o.qty === 1)).toBe(true);
     const [tea] = await db.select().from(inventory).where(eq(inventory.itemKey, "energy_tea"));
     expect(tea.qty).toBe(1);
     const run = await startExploration("harbor", true);
@@ -175,6 +184,14 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
 
     // 未解锁商品拒绝购买
     await expect(buyItem("wind_bell")).rejects.toThrow("Lv.");
+
+    // 评审建议 2（#28 must-fix 复核）：消耗品重复购买，qty 与 owned 中的 qty 累加正确
+    const teaSecond = await buyItem("energy_tea");
+    expect(teaSecond.qty).toBe(1);
+    const teaThird = await buyItem("energy_tea");
+    expect(teaThird.qty).toBe(2);
+    expect(teaThird.owned.some((o) => o.key === "energy_tea" && o.qty === 2)).toBe(true);
+    expect(teaThird.item.owned).toBe(2);
   });
 
   it("探索答题会写入间隔复习记录", async () => {

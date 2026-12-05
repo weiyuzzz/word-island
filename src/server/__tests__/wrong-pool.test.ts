@@ -7,7 +7,7 @@ import type { QuestionRecord } from "@/lib/types";
 import { createUserAccount } from "../auth";
 import { ensureTodayRaid, getRaidDetail, resolveRaidWave } from "../island-raid";
 import { ensureSeeded, getPlayer, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { countDue, createSession, finishSession, selfAssess, submitAnswer } from "../study";
 
 /**

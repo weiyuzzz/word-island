@@ -4,7 +4,7 @@ import { db, pool } from "@/db";
 import { playerQuests } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { getMapState } from "../exploration";
 import { claimQuest } from "../quests";
 

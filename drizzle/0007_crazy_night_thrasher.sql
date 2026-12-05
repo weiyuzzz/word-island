@@ -1,0 +1,1 @@
+ALTER TABLE "word_progress" ADD COLUMN "known" boolean DEFAULT false NOT NULL;
