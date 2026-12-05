@@ -168,9 +168,9 @@ describe("权重与攻克模型集成（Issue #60，真实数据库）", () => {
       expect(p.intervalMinutes).toBe(1440);
       expect(Math.abs(p.nextReviewAt!.getTime() - (Date.now() + DAY_MS))).toBeLessThan(120_000);
 
-      // 第 2 次出错（mixed_dictation 听写答错）：w=1.5，wrongCount=2，间隔仍 1 天
+      // 第 2 次出错（dictation 听写答错）：w=1.5，wrongCount=2，间隔仍 1 天
       await setDue(wid);
-      const d0 = await createSession({ deckId: null, kind: "mixed_dictation", size: 10 });
+      const d0 = await createSession({ deckId: null, kind: "dictation", size: 10 });
       const [storedD0] = await db.select().from(studySessions).where(eq(studySessions.id, d0.id));
       const idx0 = storedD0.questions.findIndex((q) => q.wordId === wid);
       expect(idx0).toBeGreaterThanOrEqual(0);
@@ -193,7 +193,7 @@ describe("权重与攻克模型集成（Issue #60，真实数据库）", () => {
       ];
       for (let step = 0; step < 5; step++) {
         await setDue(wid);
-        const d = await createSession({ deckId: null, kind: "mixed_dictation", size: 10 });
+        const d = await createSession({ deckId: null, kind: "dictation", size: 10 });
         const [stored] = await db.select().from(studySessions).where(eq(studySessions.id, d.id));
         const idx = stored.questions.findIndex((q) => q.wordId === wid);
         expect(idx).toBeGreaterThanOrEqual(0);
@@ -210,7 +210,7 @@ describe("权重与攻克模型集成（Issue #60，真实数据库）", () => {
 
       // 攻克后复查答对：间隔 ×2（21→42 天），w 保持下限 0.1，仍为攻克
       await setDue(wid);
-      const d6 = await createSession({ deckId: null, kind: "mixed_dictation", size: 10 });
+      const d6 = await createSession({ deckId: null, kind: "dictation", size: 10 });
       const [stored6] = await db.select().from(studySessions).where(eq(studySessions.id, d6.id));
       const idx6 = stored6.questions.findIndex((q) => q.wordId === wid);
       const r6 = await submitAnswer({ sessionId: d6.id, index: idx6, answer: stored6.questions[idx6].correct, responseMs: 1500, usedHint: false });
@@ -222,7 +222,7 @@ describe("权重与攻克模型集成（Issue #60，真实数据库）", () => {
 
       // 攻克后复查答错：w=0.5，间隔回 1 天，攻克撤销，s、k 清零
       await setDue(wid);
-      const d7 = await createSession({ deckId: null, kind: "mixed_dictation", size: 10 });
+      const d7 = await createSession({ deckId: null, kind: "dictation", size: 10 });
       const [stored7] = await db.select().from(studySessions).where(eq(studySessions.id, d7.id));
       const idx7 = stored7.questions.findIndex((q) => q.wordId === wid);
       const r7 = await submitAnswer({ sessionId: d7.id, index: idx7, answer: "zzz-nope", responseMs: 1500, usedHint: false });

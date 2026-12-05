@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { BookOpen, Brain, Check, Ear, Keyboard, Play, Shuffle, Sparkles, Target } from "lucide-react";
+import { BookOpen, Brain, Check, Ear, Play, Shuffle, Sparkles, Target } from "lucide-react";
 import type { ClientSession, DeckSummary, SessionKind } from "@/lib/types";
 import { SESSION_SIZES } from "@/lib/game/economy";
 import { MODE_META } from "@/lib/game/srs";
@@ -19,27 +19,60 @@ interface Props {
   totals: { due: number; fresh: number; wrong: number };
 }
 
-const KINDS: { key: SessionKind; title: string; desc: string; icon: typeof Shuffle }[] = [
+/** 第一步「学什么」：学习范围 */
+type Scope = "mixed" | "review" | "new" | "wrong";
+/** 第二步「怎么练」：题型 */
+type Format = "mixed" | "dictation";
+
+const SCOPES: { key: Scope; title: string; desc: string; icon: typeof Shuffle }[] = [
   { key: "mixed", title: "混合练习", desc: "待复习 + 新词，智能搭配（推荐）", icon: Shuffle },
-  { key: "mixed_dictation", title: "纯听写", desc: "待复习 + 新词，全部逐字母听写", icon: Ear },
   { key: "review", title: "只复习", desc: "巩固到期的单词", icon: Brain },
   { key: "new", title: "只学新词", desc: "认识新的单词", icon: Sparkles },
-  { key: "dictation", title: "纯拼写", desc: "听发音逐字母拼写（听写模式）", icon: Keyboard },
   { key: "wrong", title: "错题复习", desc: "随机抽高频错词，不计统计", icon: Target },
 ];
 
-/** 错题复习的练习方式：正常混合题型，或整组纯拼写听写 */
-const WRONG_STYLES: { key: "mixed" | "dictation"; title: string; desc: string }[] = [
-  { key: "mixed", title: "正常题型", desc: "选词 + 拼写混合出题" },
-  { key: "dictation", title: "纯拼写", desc: "听发音逐字母听写" },
+const FORMATS: { key: Format; title: string; desc: string; icon: typeof Shuffle }[] = [
+  { key: "mixed", title: "混合题型", desc: "按掌握程度自动搭配（推荐）", icon: Shuffle },
+  { key: "dictation", title: "全部听写", desc: "听发音，逐字母拼出单词", icon: Ear },
 ];
+
+/** 范围 × 题型 → SessionKind（与服务端 study.ts 的选词 / 强制题型分支一一对应） */
+function kindFrom(scope: Scope, format: Format): SessionKind {
+  if (scope === "wrong") return format === "dictation" ? "wrong_dictation" : "wrong";
+  if (scope === "review") return format === "dictation" ? "review_dictation" : "review";
+  if (scope === "new") return format === "dictation" ? "new_dictation" : "new";
+  return format === "dictation" ? "dictation" : "mixed";
+}
+
+/** 入口 kind（含 ?kind= 传入的旧值已在 page.tsx 归一化）拆回范围 + 题型 */
+function scopeFormatFrom(kind: SessionKind): { scope: Scope; format: Format } {
+  switch (kind) {
+    case "review":
+      return { scope: "review", format: "mixed" };
+    case "review_dictation":
+      return { scope: "review", format: "dictation" };
+    case "new":
+      return { scope: "new", format: "mixed" };
+    case "new_dictation":
+      return { scope: "new", format: "dictation" };
+    case "wrong":
+      return { scope: "wrong", format: "mixed" };
+    case "wrong_dictation":
+      return { scope: "wrong", format: "dictation" };
+    case "dictation":
+      return { scope: "mixed", format: "dictation" };
+    default:
+      return { scope: "mixed", format: "mixed" };
+  }
+}
 
 export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Props) {
   const toast = useToast();
   const [deckId, setDeckId] = useState<number | null>(initialDeckId);
-  const [kind, setKind] = useState<SessionKind>(initialKind);
-  // 错题复习的练习方式（仅在选中「错题复习」时生效）
-  const [wrongStyle, setWrongStyle] = useState<"mixed" | "dictation">("mixed");
+  // 两步选：先定范围（学什么），再定题型（怎么练）；kind 由两者组合推导
+  const [scope, setScope] = useState<Scope>(() => scopeFormatFrom(initialKind).scope);
+  const [format, setFormat] = useState<Format>(() => scopeFormatFrom(initialKind).format);
+  const kind = kindFrom(scope, format);
   const [size, setSize] = useState<number>(10);
   const [customSize, setCustomSize] = useState<string>("");
   const [sessionState, setSessionState] = useState<ClientSession | null>(null);
@@ -70,9 +103,8 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
   const totalWords = decks.reduce((n, d) => n + d.total, 0);
 
   const start = () => {
-    const effKind: SessionKind = kind === "wrong" ? (wrongStyle === "dictation" ? "wrong_dictation" : "wrong") : kind;
     startTransition(async () => {
-      const res = await startSessionAction({ deckId, kind: effKind, size });
+      const res = await startSessionAction({ deckId, kind, size });
       if (!res.ok) return toast({ kind: "error", title: res.error });
       clearStudyResume();
       setProgressState(initialStudyProgress());
@@ -127,22 +159,32 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
       </div>
 
       <section>
-        <div className="mb-2 text-sm font-semibold text-slate-600">学习方式</div>
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {KINDS.map((k) => {
-            const active = kind === k.key;
-            const count = k.key === "review" ? due : k.key === "new" ? fresh : k.key === "wrong" ? wrongCount : null;
-            const disabled = (k.key === "review" && due === 0) || (k.key === "new" && fresh === 0) || (k.key === "wrong" && wrongCount === 0);
+        <div className="mb-2 text-sm font-semibold text-slate-600">第一步 · 学什么</div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {SCOPES.map((s) => {
+            const active = scope === s.key;
+            const disabled = (s.key === "review" && due === 0) || (s.key === "new" && fresh === 0) || (s.key === "wrong" && wrongCount === 0);
             return (
-              <button key={k.key} type="button" disabled={disabled} onClick={() => setKind(k.key)} className={cn("relative rounded-2xl border-2 p-4 text-left transition disabled:opacity-50", active ? "border-ocean-500 bg-ocean-50" : "border-slate-200 bg-white hover:border-ocean-200")}>
+              <button key={s.key} type="button" disabled={disabled} onClick={() => setScope(s.key)} className={cn("relative rounded-2xl border-2 p-4 text-left transition disabled:opacity-50", active ? (s.key === "wrong" ? "border-coral-400 bg-coral-50" : "border-ocean-500 bg-ocean-50") : "border-slate-200 bg-white hover:border-ocean-200")}>
                 <div className="flex items-center justify-between">
-                  <k.icon className={cn("h-5 w-5", active ? "text-ocean-600" : "text-slate-400")} />
-                  {count !== null && <Pill tone={active ? "ocean" : k.key === "wrong" ? "coral" : "slate"}>{count}</Pill>}
+                  <s.icon className={cn("h-5 w-5", active ? (s.key === "wrong" ? "text-coral-500" : "text-ocean-600") : "text-slate-400")} />
+                  {s.key === "mixed" ? (
+                    <span className="flex gap-1">
+                      <Pill tone={active ? "ocean" : "slate"}>{due} 复习</Pill>
+                      <Pill tone={active ? "ocean" : "slate"}>{fresh} 新词</Pill>
+                    </span>
+                  ) : s.key === "review" ? (
+                    <Pill tone={active ? "ocean" : "slate"}>{due}</Pill>
+                  ) : s.key === "new" ? (
+                    <Pill tone={active ? "ocean" : "slate"}>{fresh}</Pill>
+                  ) : (
+                    <Pill tone="coral">{wrongCount} 错题 · 不计统计</Pill>
+                  )}
                 </div>
-                <div className="mt-2 text-sm font-semibold">{k.title}</div>
-                <div className="text-xs text-slate-500">{k.desc}</div>
+                <div className="mt-2 text-sm font-semibold">{s.title}</div>
+                <div className="text-xs text-slate-500">{s.desc}</div>
                 {active && (
-                  <span className="absolute right-3 top-3 grid h-5 w-5 place-items-center rounded-full bg-ocean-500 text-white">
+                  <span className={cn("absolute right-3 top-3 grid h-5 w-5 place-items-center rounded-full text-white", s.key === "wrong" ? "bg-coral-500" : "bg-ocean-500")}>
                     <Check className="h-3 w-3" />
                   </span>
                 )}
@@ -152,23 +194,32 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
         </div>
       </section>
 
-      {kind === "wrong" && (
-        <section>
-          <div className="mb-2 text-sm font-semibold text-slate-600">错题练习方式</div>
-          <div className="flex flex-wrap gap-2">
-            {WRONG_STYLES.map((s) => {
-              const active = wrongStyle === s.key;
-              return (
-                <button key={s.key} type="button" onClick={() => setWrongStyle(s.key)} className={cn("rounded-2xl border px-3.5 py-2 text-left transition", active ? "border-ocean-500 bg-ocean-50" : "border-slate-200 bg-white hover:border-ocean-300")}>
-                  <div className={cn("text-sm font-medium", active && "text-ocean-600")}>{s.title}</div>
-                  <div className="text-xs text-slate-500">{s.desc}</div>
-                </button>
-              );
-            })}
-            <span className="inline-flex items-center rounded-2xl bg-coral-50 px-3 py-2 text-xs text-coral-500">错题练习的结果不计入统计，也不会改变复习计划</span>
-          </div>
-        </section>
-      )}
+      <section>
+        <div className="mb-2 text-sm font-semibold text-slate-600">第二步 · 怎么练</div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {FORMATS.map((f) => {
+            const active = format === f.key;
+            return (
+              <button key={f.key} type="button" onClick={() => setFormat(f.key)} className={cn("relative rounded-2xl border-2 p-4 text-left transition", active ? "border-ocean-500 bg-ocean-50" : "border-slate-200 bg-white hover:border-ocean-200")}>
+                <div className="flex items-center gap-2">
+                  <f.icon className={cn("h-5 w-5", active ? "text-ocean-600" : "text-slate-400")} />
+                  <span className="text-sm font-semibold">{f.title}</span>
+                  {f.key === "mixed" && <Pill tone="ocean">推荐</Pill>}
+                </div>
+                <div className="mt-1.5 text-xs text-slate-500">{f.desc}</div>
+                {active && (
+                  <span className="absolute right-3 top-3 grid h-5 w-5 place-items-center rounded-full bg-ocean-500 text-white">
+                    <Check className="h-3 w-3" />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {scope === "wrong" && (
+          <p className="mt-2 inline-flex items-center rounded-2xl bg-coral-50 px-3 py-2 text-xs text-coral-500">错题练习的结果不计入统计，也不会改变复习计划</p>
+        )}
+      </section>
 
       <section>
         <div className="mb-2 text-sm font-semibold text-slate-600">选择词库</div>
@@ -224,8 +275,22 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
         </div>
         <div className="ml-auto">
           <Button size="lg" icon={<Play className="h-5 w-5" />} loading={pending} onClick={start} className="w-full sm:w-auto">
-            开始学习
+            {(() => {
+              const scopeTitle = SCOPES.find((s) => s.key === scope)!.title;
+              const formatTitle = format === "mixed" ? "混合题型" : "全部听写";
+              // 混合范围按 60% 复习 / 40% 新词估算组合，实际以开局为准
+              const breakdown =
+                scope === "mixed"
+                  ? (() => {
+                      const reviewEst = Math.min(due, Math.ceil(size * 0.6));
+                      const newEst = Math.min(fresh, size - reviewEst);
+                      return `（约 ${reviewEst} 复习 + ${newEst} 新词）`;
+                    })()
+                  : "";
+              return `开始学习 · ${size} 题 · ${scopeTitle} · ${formatTitle}${breakdown}`;
+            })()}
           </Button>
+          {scope === "mixed" && <p className="mt-1.5 text-right text-xs text-slate-400">题数组合为估算，实际以开局为准</p>}
         </div>
       </section>
 

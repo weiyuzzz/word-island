@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { players, reviewLogs, studySessions, wordProgress } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, getPlayer, resetSeededFlagForTest } from "../player";
 import { __setUserForTest } from "../test-session";
@@ -171,7 +171,7 @@ Serendipity,,n.,重复,,,
     await expect(deleteDeck(result.deckId)).rejects.toThrow("词库不存在");
   });
 
-  it("纯听写（待复习+新词）全部为听写题；错题复习不计入统计", async () => {
+  it("混合 + 全部听写（dictation）全部为听写题；错题复习不计入统计", async () => {
     // 用例自建数据（#12）：先在一场混合会话里答错 2 个词，造出 2 条错题记录；
     // 原先这里延续用例 1 的状态（注释写明），单独运行必失败。
     const setup = await createSession({ deckId: null, kind: "mixed", size: 5 });
@@ -186,8 +186,8 @@ Serendipity,,n.,重复,,,
     const totals = await countDue(null);
     expect(totals.wrong).toBe(2);
 
-    // 纯听写 mixed_dictation：选词只来自待复习 + 新词，且全部为逐字母听写
-    const md = await createSession({ deckId: null, kind: "mixed_dictation", size: 10 });
+    // 混合 + 全部听写 dictation：选词为待复习 + 新词组合，且全部为逐字母听写
+    const md = await createSession({ deckId: null, kind: "dictation", size: 10 });
     expect(md.questions).toHaveLength(10);
     expect(md.questions.every((q) => q.mode === "dictation")).toBe(true);
 
@@ -247,6 +247,45 @@ Serendipity,,n.,重复,,,
     const wd = await createSession({ deckId: null, kind: "wrong_dictation", size: 5 });
     expect(wd.questions).toHaveLength(2);
     expect(wd.questions.every((q) => q.mode === "dictation")).toBe(true);
+  });
+
+  it("只复习 / 只学新词 × 全部听写：review_dictation / new_dictation 全部为听写题且计入统计", async () => {
+    // 先学 2 个新词，再把它们拨到已到期，造出 2 个待复习词
+    const setup = await createSession({ deckId: null, kind: "mixed", size: 5 });
+    const [storedSetup] = await db.select().from(studySessions).where(eq(studySessions.id, setup.id));
+    for (let i = 0; i < 2; i++) {
+      const res = await submitAnswer({ sessionId: setup.id, index: i, answer: storedSetup.questions[i].correct, responseMs: 1000, usedHint: false });
+      expect(res.correct).toBe(true);
+    }
+    const learnedIds = storedSetup.questions.slice(0, 2).map((q) => q.wordId);
+    await db.update(wordProgress).set({ nextReviewAt: new Date(Date.now() - 60_000) }).where(inArray(wordProgress.wordId, learnedIds));
+    expect((await countDue(null)).due).toBe(2);
+
+    // review_dictation：只取到期词，全部听写
+    const rd = await createSession({ deckId: null, kind: "review_dictation", size: 5 });
+    expect(rd.questions).toHaveLength(2);
+    expect(rd.questions.every((q) => q.mode === "dictation")).toBe(true);
+    expect(rd.questions.map((q) => q.wordId).sort()).toEqual([...learnedIds].sort());
+
+    // 答对一题：计入统计（发奖、玩家数据推进、复习日志 +1），与错题复习的纯练习不同
+    const playerBefore = await getPlayer();
+    const [pBefore] = await db.select().from(players).where(eq(players.id, testerId));
+    const [logsBefore] = await db.select({ count: sql<number>`count(*)::int` }).from(reviewLogs);
+    const [storedRd] = await db.select().from(studySessions).where(eq(studySessions.id, rd.id));
+    const res = await submitAnswer({ sessionId: rd.id, index: 0, answer: storedRd.questions[0].correct, responseMs: 1000, usedHint: false });
+    expect(res.correct).toBe(true);
+    expect(res.reward.coins).toBeGreaterThan(0);
+    expect(res.player.coins).toBeGreaterThan(playerBefore.coins);
+    const [logsAfter] = await db.select({ count: sql<number>`count(*)::int` }).from(reviewLogs);
+    expect(logsAfter.count).toBe(logsBefore.count + 1);
+    const [pAfter] = await db.select().from(players).where(eq(players.id, testerId));
+    expect(pAfter.totalAnswered).toBe(pBefore.totalAnswered + 1);
+
+    // new_dictation：只取新词，全部听写
+    const nd = await createSession({ deckId: null, kind: "new_dictation", size: 5 });
+    expect(nd.questions.length).toBeGreaterThan(0);
+    expect(nd.questions.every((q) => q.mode === "dictation")).toBe(true);
+    expect(nd.questions.every((q) => q.isNew)).toBe(true);
   });
 
   it("双用户：重复提交返回当前用户档案，correct 返回存储值并用 retryCorrect 标注重试拼对", async () => {
