@@ -39,6 +39,11 @@ PGDATA_VOLUME="${PGDATA_VOLUME:-$(basename "$REPO_ROOT")_pgdata}"
 # direct 模式的宿主机数据目录（仅 direct 模式 + --include-volume 时用）。
 PGDATA_DIR="${PGDATA_DIR:-}"
 COMPOSE_FILE="${COMPOSE_FILE:-$REPO_ROOT/docker-compose.yml}"
+# 显式指定 docker 可执行文件的完整路径（launchd 下 PATH 不含常规位置时用；
+# 未设置时脚本按常规路径查找，见 find_docker）。
+DOCKER_BIN="${DOCKER_BIN:-}"
+# 解析后的 docker 命令（find_docker 的结果），compose / auto 模式使用。
+DOCKER_CMD=""
 DO_CLEANUP=1
 CLEANUP_ONLY=0
 
@@ -62,6 +67,9 @@ usage() {
   DATABASE_URL（direct 模式；未设置时读 <仓库>/.env 里的 DATABASE_URL 行，
   再未设置则用 PGDATABASE / PGUSER / PGHOST 等 libpq 环境变量）
   COMPOSE_FILE（默认 <仓库>/docker-compose.yml）
+  DOCKER_BIN（compose / auto 模式；显式指定 docker 可执行文件完整路径，
+  未设置时脚本先查 PATH，再按 /usr/local/bin、/opt/homebrew/bin、
+  ~/.local/bin 的顺序找 docker）
 
 保留策略：7 天日备 + 4 周周备；周备是周日那份日备的硬链接，不占双倍空间。
 EOF
@@ -127,6 +135,37 @@ load_database_url_from_dotenv() {
   DATABASE_URL="$value"
 }
 
+# 找到 docker 可执行文件，输出完整路径；找不到返回 1（不直接 die，
+# auto 模式要靠它判断是否回退到 direct）。
+# 优先级：DOCKER_BIN（显式指定）> PATH 里的 docker > 常规安装位置。
+# 背景（Issue #120）：launchd 的默认 PATH 只有
+# /usr/bin:/bin:/usr/sbin:/sbin，Docker Desktop 的 docker 常在
+# /usr/local/bin（Intel）或 /opt/homebrew/bin（Apple Silicon），
+# 有的安装在 ~/.local/bin；只靠 `command -v docker` 在 launchd 下
+# 找不到。plist 的值不支持 $HOME 展开，所以脚本自己按常规路径找。
+find_docker() {
+  if [ -n "${DOCKER_BIN:-}" ]; then
+    if [ -x "$DOCKER_BIN" ]; then
+      printf '%s\n' "$DOCKER_BIN"
+      return 0
+    fi
+    echo "backup: 错误：DOCKER_BIN 不可执行：$DOCKER_BIN" >&2
+    return 1
+  fi
+  if command -v docker >/dev/null 2>&1; then
+    command -v docker
+    return 0
+  fi
+  local candidate
+  for candidate in /usr/local/bin/docker /opt/homebrew/bin/docker "${HOME:-}/.local/bin/docker"; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # 校验 custom 格式备份可读（只读 TOC，不恢复数据）。
 # compose 模式在 db 容器内校验：树莓派方案一的宿主机只装 Docker，
 # 不装 postgresql-client，宿主机没有 pg_restore；pg_restore --list
@@ -141,7 +180,7 @@ verify_dump() {
   fi
   case "$BACKUP_MODE" in
     compose)
-      docker compose -f "$COMPOSE_FILE" exec -T db pg_restore --list \
+      "$DOCKER_CMD" compose -f "$COMPOSE_FILE" exec -T db pg_restore --list \
         < "$file" >/dev/null || {
         echo "backup: 错误：备份文件校验失败（容器内 pg_restore --list）：$file" >&2
         return 1
@@ -206,8 +245,14 @@ fi
 
 # auto 模式：docker compose 能连上 db 就用 compose，否则用 direct。
 if [ "$BACKUP_MODE" = "auto" ]; then
-  if command -v docker >/dev/null 2>&1 \
-      && docker compose -f "$COMPOSE_FILE" exec -T db true >/dev/null 2>&1; then
+  if [ -n "${DOCKER_BIN:-}" ]; then
+    # 显式指定的 docker 找不到是配置错误，不静默回退 direct。
+    DOCKER_CMD="$(find_docker)" || die "找不到 docker：DOCKER_BIN=$DOCKER_BIN"
+  else
+    DOCKER_CMD="$(find_docker 2>/dev/null)" || DOCKER_CMD=""
+  fi
+  if [ -n "$DOCKER_CMD" ] \
+      && "$DOCKER_CMD" compose -f "$COMPOSE_FILE" exec -T db true >/dev/null 2>&1; then
     BACKUP_MODE="compose"
   else
     BACKUP_MODE="direct"
@@ -237,9 +282,15 @@ VOL_TMP_FILE=""
 # 任何退出路径（包括 pg_dump 失败、die）都清掉临时文件，避免
 # 失败的备份在备份目录里留下残文件永久累积。成功时 TMP_FILE 已被
 # mv 走、VOL_TMP_FILE 同理，rm -f 只是空操作。
+# 注意：EXIT 陷阱函数的返回状态会成为脚本退出码。无 --include-volume 时
+# VOL_TMP_FILE 为空，旧写法 `[ -n ... ] && rm ...` 返回 1，导致备份成功
+# 却退出码 1（Issue #119），所以这里始终返回 0。
 cleanup_tmp_files() {
   rm -f "$TMP_FILE"
-  [ -n "$VOL_TMP_FILE" ] && rm -f "$VOL_TMP_FILE"
+  if [ -n "$VOL_TMP_FILE" ]; then
+    rm -f "$VOL_TMP_FILE"
+  fi
+  return 0
 }
 trap cleanup_tmp_files EXIT
 
@@ -247,9 +298,9 @@ trap cleanup_tmp_files EXIT
 #    失败的备份不会留下一个看似完整的文件名。
 case "$BACKUP_MODE" in
   compose)
-    command -v docker >/dev/null 2>&1 || die "compose 模式需要 docker 命令"
+    DOCKER_CMD="$(find_docker)" || die "compose 模式需要 docker 命令（PATH 里找不到，也不在 /usr/local/bin、/opt/homebrew/bin、~/.local/bin；可用 DOCKER_BIN 显式指定完整路径）"
     [ -f "$COMPOSE_FILE" ] || die "找不到 compose 文件：$COMPOSE_FILE"
-    docker compose -f "$COMPOSE_FILE" exec -T db \
+    "$DOCKER_CMD" compose -f "$COMPOSE_FILE" exec -T db \
       pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc > "$TMP_FILE"
     ;;
   direct)
@@ -287,7 +338,7 @@ if [ "$BACKUP_INCLUDE_VOLUME" = "1" ]; then
     compose)
       # 卷是运行中数据库的数据目录，tar 只是崩溃一致的快照参考；
       # 恢复以 pg_dump 为准。busybox 镜像首次使用需联网拉取。
-      docker run --rm -v "${PGDATA_VOLUME}:/data:ro" -v "${BACKUP_DIR}:/backup" \
+      "$DOCKER_CMD" run --rm -v "${PGDATA_VOLUME}:/data:ro" -v "${BACKUP_DIR}:/backup" \
         busybox tar czf "/backup/$(basename "$VOL_TMP_FILE")" -C / data
       ;;
     direct)

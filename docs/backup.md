@@ -53,6 +53,7 @@
 | `PGDATA_VOLUME` | `<仓库目录名>_pgdata` | compose 模式的卷名；仓库目录改名后显式指定 |
 | `PGDATA_DIR` | （空） | direct 模式 + `--include-volume` 时的宿主机数据目录 |
 | `COMPOSE_FILE` | `<仓库>/docker-compose.yml` | compose 文件位置 |
+| `DOCKER_BIN` | （空） | compose / auto 模式；显式指定 docker 可执行文件完整路径。未设置时脚本先查 `PATH`，再按 `/usr/local/bin`、`/opt/homebrew/bin`、`~/.local/bin` 的顺序找 docker（见 launchd 一节） |
 
 清理规则：按文件修改时间算，日备超过 `BACKUP_KEEP_DAILY_DAYS` 天、
 周备超过 `BACKUP_KEEP_WEEKLY_DAYS` 天的删掉（`find -mtime +N`，
@@ -96,11 +97,32 @@ cron 环境变量极少：用脚本绝对路径；`DATABASE_URL` 走仓库 `.env
   </array>
   <key>StartCalendarInterval</key>
   <dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>StandardOutPath</key><string>/tmp/word-island-backup.log</string>
   <key>StandardErrorPath</key><string>/tmp/word-island-backup.log</string>
 </dict>
 </plist>
 ```
+
+**launchd 下 docker 找不到（Issue #120）**：launchd 的默认 `PATH` 只有
+`/usr/bin:/bin:/usr/sbin:/sbin`，而 Docker Desktop 的 `docker` 常在
+`/usr/local/bin`（Intel）或 `/opt/homebrew/bin`（Apple Silicon），有的
+安装在 `~/.local/bin`，所以上面示例 plist 里必须补 `EnvironmentVariables`
+的 `PATH`。双保险：`backup.sh` 自己也会按
+`PATH` → `/usr/local/bin/docker` → `/opt/homebrew/bin/docker` →
+`~/.local/bin/docker` 的顺序找 docker（auto 模式也一样），找不到才报错。
+注意两点：
+- plist 的值**不支持 `$HOME` 展开**，不要在 plist 里写 `$HOME/...`；
+  若 docker 只在 `~/.local/bin`，要么在 `/usr/local/bin` 建一个软链接
+ （`ln -s ~/.local/bin/docker /usr/local/bin/docker`），要么在 plist 的
+  `EnvironmentVariables` 里加一条 `DOCKER_BIN`，值写死完整路径，例如
+  `<key>DOCKER_BIN</key><string>/Users/你/.local/bin/docker</string>`。
+- `DOCKER_BIN` 显式指定时优先级最高；若它指向的文件不存在或不可执行，
+  脚本会直接报错退出（auto 模式也不会静默回退到 direct）。
 
 ```bash
 # 加载（macOS 13+；旧系统用 launchctl load -w 同一文件）
@@ -254,6 +276,11 @@ docker compose up -d
 - `docker compose exec db ...` 报错 / `Cannot connect to the Docker daemon`：
   compose 模式要求 Docker 在运行且当前目录就是仓库（或 `COMPOSE_FILE`
   指向正确位置）；树莓派上确认 `docker compose ps` 能看到 db。
+- launchd 下 `找不到 docker 命令` / `compose 模式需要 docker 命令`：
+  见上节 launchd 的 PATH 说明——先确认 plist 里补了 `EnvironmentVariables`
+  的 `PATH`（`/usr/local/bin:/opt/homebrew/bin:...`），再确认 `docker`
+  确实在其中一个常规位置（`ls -l /usr/local/bin/docker /opt/homebrew/bin/docker ~/.local/bin/docker`）；
+  位置特殊时用 `DOCKER_BIN` 写死完整路径。
 - `pg_dump: command not found`（direct 模式）：装 PostgreSQL 客户端。
   compose 模式的备份与校验都在 db 容器里跑（`pg_dump` / `pg_restore`
   用容器自带的），宿主机只需 docker CLI；但宿主机上手动跑
