@@ -57,6 +57,13 @@
       "when": 1796418084029,
       "tag": "0007_crazy_night_thrasher",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796423042175,
+      "tag": "0008_unknown_micromax",
+      "breakpoints": true
     }
   ]
 }
