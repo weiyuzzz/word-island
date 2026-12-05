@@ -14,7 +14,7 @@
 # （日备保留 BACKUP_KEEP_DAILY_DAYS 天，周备保留 BACKUP_KEEP_WEEKLY_DAYS 天）。
 #
 # 用法：
-#   scripts/backup.sh [--mode compose|direct|auto] [--dir DIR]
+#   bash scripts/backup.sh [--mode compose|direct|auto] [--dir DIR]
 #                     [--include-volume] [--no-cleanup] [--cleanup-only]
 # 环境变量见 --help。注意：本脚本绝不在输出里打印 DATABASE_URL 等凭证。
 #
@@ -49,7 +49,7 @@ CLEANUP_ONLY=0
 
 usage() {
   cat <<'EOF'
-用法：scripts/backup.sh [选项]
+用法：bash scripts/backup.sh [选项]
 
 选项：
   --mode compose|direct|auto   备份方式（默认 auto；也可用 BACKUP_MODE）
