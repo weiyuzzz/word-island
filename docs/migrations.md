@@ -63,7 +63,7 @@ docker compose up -d --build
 docker compose ps
 docker compose exec db psql -U postgres -d app_db -c \
   "select count(*) from information_schema.tables where table_schema='public';"
-# 应为 25；再查 drizzle.__drizzle_migrations 应有 7 条记录（0000–0006）
+# 应为 25；再查 drizzle.__drizzle_migrations 应有 9 条记录（0000–0008）
 ```
 
 回滚：停掉 app，`psql -d app_db < backup-*.sql` 恢复（或恢复 pgdata 卷），

@@ -1,4 +1,5 @@
-# 树莓派（linux/arm64）与其他平台通用：node:22-slim 官方镜像自带 arm64 变体
+# 树莓派（linux/arm64）与其他平台通用：node:24-slim 官方镜像自带 arm64 变体
+# （与 CI .github/workflows/ci.yml 的 Node 24 统一）
 # Issue #29：多阶段构建——依赖安装 / 构建 / 运行分离，最终镜像只含运行
 # 所需文件；以非 root 用户（node）运行；带健康检查。
 # 注意：docker-compose 的 migrate 服务复用本镜像执行 `npx drizzle-kit migrate`，
@@ -8,7 +9,7 @@
 # drizzle/ 下的迁移文件，故运行阶段另行复制这三处（见下方 COPY 段）。
 
 # ---- 阶段 1：依赖 ----
-FROM node:22-slim AS deps
+FROM node:24-slim AS deps
 
 WORKDIR /app
 
@@ -17,7 +18,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # ---- 阶段 2：构建 ----
-FROM node:22-slim AS builder
+FROM node:24-slim AS builder
 
 WORKDIR /app
 
@@ -35,7 +36,7 @@ COPY . .
 RUN DATABASE_URL=postgresql://postgres:postgres@localhost:5432/word_island npm run build
 
 # ---- 阶段 3：运行（非 root） ----
-FROM node:22-slim AS runner
+FROM node:24-slim AS runner
 
 WORKDIR /app
 
@@ -55,12 +56,12 @@ COPY drizzle.config.ts ./
 COPY drizzle ./drizzle
 COPY src/db/schema.ts ./src/db/schema.ts
 
-# node:22-slim 自带 node 用户（uid 1000）；以非 root 运行降低容器逃逸风险。
+# node:24-slim 自带 node 用户（uid 1000）；以非 root 运行降低容器逃逸风险。
 USER node
 
 EXPOSE 3000
 
-# 基础镜像无 curl/wget，用 Node 22 自带的全局 fetch 探活 /api/health：
+# 基础镜像无 curl/wget，用 Node 24 自带的全局 fetch 探活 /api/health：
 # 该接口做 select 1，库挂返回 500；探 / 会 307 跳转到登录页，库挂也可能报健康。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://localhost:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"

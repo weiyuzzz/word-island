@@ -64,9 +64,19 @@
 
 > 想把它跑在树莓派上、在外面用手机背单词？见 [docs/deploy-raspberry-pi.md](docs/deploy-raspberry-pi.md)（含 Docker Compose 一键部署与 Tailscale 外网访问方案）。
 
-### 前置条件
+### 一键部署（Docker，推荐）
 
-- Node.js 22+ 与 npm
+```bash
+bash scripts/setup.sh
+```
+
+脚本会依次：检查 Docker 与 `docker compose` v2 是否可用 → 生成 `.env`（缺失时自动填强随机数据库密码）→ 拉取最新代码 → `docker compose up -d --build` 启动数据库、迁移与应用 → 等 `/api/health` 健康检查通过后打印访问地址。**可重跑：已有密码不会被重置，数据不会丢失**；升级就是再跑一次本脚本。
+
+完成后打开 **http://localhost:3000**（端口可在 `.env` 里用 `APP_PORT` 改），第一个注册的账号自动成为管理员。
+
+### 本地开发（手动）：前置条件
+
+- Node.js 24+ 与 npm
 - Docker（本机没有 PostgreSQL 时用它起容器）
 
 ### 1. 启动数据库
