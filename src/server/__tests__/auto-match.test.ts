@@ -6,7 +6,7 @@ import { dictionaryEntries, words } from "@/db/schema";
 import { importEcdictCsv } from "../../../scripts/import-ecdict";
 import { createUserAccount } from "../auth";
 import { addWord, createDeck, importWords, matchPastedWords } from "../vocab";
-import { __setUserForTest } from "../session";
+import { __setUserForTest } from "../test-session";
 import { ensureSeeded } from "../player";
 
 const FIXTURE = path.resolve(import.meta.dirname, "fixtures/ecdict-sample.csv");
