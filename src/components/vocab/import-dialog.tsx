@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, FileUp, Upload } from "lucide-react";
 import type { DeckSummary, ImportResult, MatchedWord, PasteMatchResult } from "@/lib/types";
 import { CSV_TEMPLATE, detectFormat, parseImport, type ImportFormat, type WordInput } from "@/lib/vocab/parse";
+import { joinMeaning, parseMeaning, type MeaningSegment } from "@/lib/vocab/parse-meaning";
 import { PASTE_MAX_WORDS } from "@/lib/vocab/paste";
 import { cn } from "@/lib/utils";
 import { checkCrossDeckDuplicatesAction, importWordsAction, matchPastedWordsAction } from "@/server/actions";
@@ -20,7 +21,6 @@ interface Props {
 }
 
 const SOURCE_LABEL: Record<MatchedWord["source"], string> = {
-  vocab: "用户词库",
   builtin: "内置词表",
   ecdict: "ECDICT",
 };
@@ -31,15 +31,33 @@ interface PendingRow {
   example: string;
 }
 
+/**
+ * 已匹配行：释义以 `MeaningSegment[]` 直接存在 state 里（Issue #112 must-fix）。
+ * 逐行改词性/意思只改这份 state，`joinMeaning` 只在确认导入时调用一次。
+ * 绝不能每按键拼回 `meaning` 字符串再 `parseMeaning` 重解析——中间态
+ * （如词性只敲了 `v` 还没敲 `.`、某段意思被清空）无法原样重解析，
+ * 词性框会消失、空段整行会丢失。`meaning` 字段只保留服务端原始值
+ * （类型兼容），渲染与确认导入一律以 `segments` 为准，不读它。
+ */
+interface MatchedRow extends MatchedWord {
+  segments: MeaningSegment[];
+}
+
+/** 解析结果转可编辑行：空释义补一个空段保底，复核页总有一行可编辑。 */
+function toEditableSegments(meaning: string): MeaningSegment[] {
+  const segments = parseMeaning(meaning);
+  return segments.length > 0 ? segments : [{ pos: null, meaning: "" }];
+}
+
+/** 一行是否含至少一段非空中文意思（复核页“可导入”判断：只剩词性标记不算）。 */
+function rowHasMeaning(row: MatchedRow): boolean {
+  return row.segments.some((s) => s.meaning.trim() !== "");
+}
+
 const inputCls = "h-9 w-full rounded-xl border border-slate-200 px-2.5 text-sm outline-none focus:border-ocean-400";
 
-/**
- * 复核行（音标 + 词性）并排输入框共用的样式：与 inputCls 相同，但不含 w-full。
- * cn 只是字符串拼接（不是 tailwind-merge），inputCls 里的 w-full 与词性框的
- * w-20 / 音标框的 flex-1 同时存在时，Tailwind 生成顺序里 w-full 在后胜出，
- * w-20 不生效、音标框也被挤小（Issue #107）。其他行继续用 inputCls，不动。
- */
-const rowInputCls = "h-9 rounded-xl border border-slate-200 px-2.5 text-sm outline-none focus:border-ocean-400";
+/** 词性小框：内容包裹（size 按字数定宽）、不换行、不被挤压（Issue #112）；min-w 兜底，词性被清空重打时框不塌掉。不含 w-full。 */
+const posInputCls = "h-9 min-w-10 shrink-0 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-2 text-center text-sm outline-none focus:border-ocean-400";
 
 export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onManualAdd }: Props) {
   const toast = useToast();
@@ -57,7 +75,7 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
   const [step, setStep] = useState<"input" | "review">("input");
   const [pasteText, setPasteText] = useState("");
   const [match, setMatch] = useState<PasteMatchResult | null>(null);
-  const [matchedRows, setMatchedRows] = useState<MatchedWord[]>([]);
+  const [matchedRows, setMatchedRows] = useState<MatchedRow[]>([]);
   const [pendingRows, setPendingRows] = useState<PendingRow[]>([]);
   const pasteLines = useMemo(() => pasteText.split(/\r\n|\r|\n/).filter((l) => l.trim() !== "").length, [pasteText]);
 
@@ -123,17 +141,28 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
         return toast({ kind: "error", title: "没有可匹配的有效单词", description: m.errors[0] ? `第 ${m.errors[0].line} 行：${m.errors[0].reason}` : undefined });
       }
       setMatch(m);
-      setMatchedRows(m.matched);
+      setMatchedRows(m.matched.map((r) => ({ ...r, segments: toEditableSegments(r.meaning) })));
       setPendingRows(m.unmatched.map((word) => ({ word, meaning: "", example: "" })));
       setStep("review");
     });
   };
 
-  /** 复核页「确认导入」：已匹配 + 已补齐的词拼成 JSON，走 importWords 老写入逻辑 */
+  /** 复核页「确认导入」：已匹配 + 已补齐的词拼成 JSON，走 importWords 老写入逻辑。
+   * 已匹配行：state 里的各段释义按字面 `\n` 拼回存储格式（`joinMeaning`
+   * 只在这里调用一次）；行级 pos 取首段词性，首段无词性（或被清空）时
+   * 保留来源 pos（Issue #112）。音标不显示、只随导入写入。 */
   const confirmMatched = () => {
     const readyMatched: WordInput[] = matchedRows
-      .filter((r) => r.meaning.trim())
-      .map(({ word, phonetic, pos, meaning, example, translation, difficulty }) => ({ word, phonetic, pos, meaning, example, translation, difficulty }));
+      .filter(rowHasMeaning)
+      .map(({ word, phonetic, pos, segments, example, translation, difficulty }) => ({
+        word,
+        phonetic,
+        pos: segments[0]?.pos?.trim() ? segments[0].pos : pos,
+        meaning: joinMeaning(segments),
+        example,
+        translation,
+        difficulty,
+      }));
     const readyPending: WordInput[] = pendingRows
       .filter((r) => r.meaning.trim())
       .map((r) => ({ word: r.word, phonetic: "", pos: "", meaning: r.meaning.trim(), example: r.example.trim(), translation: "", difficulty: 2 }));
@@ -158,7 +187,21 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
     });
   };
 
-  const readyCount = matchedRows.filter((r) => r.meaning.trim()).length + pendingRows.filter((r) => r.meaning.trim()).length;
+  /** 逐行改释义：只改 state 里的 `segments`（Issue #112 must-fix）。
+   * 不拼回 `meaning` 再重解析：中间态词性（如 `v`，还没敲 `.`）与
+   * 被清空的意思段都原样保留在 state 里，框与行都不会消失。
+   * `joinMeaning` 只在确认导入时调用一次（见 confirmMatched）。 */
+  const updateMatchedSegment = (rowIndex: number, segIndex: number, patch: { pos?: string; meaning?: string }) => {
+    setMatchedRows((rows) =>
+      rows.map((row, j) => {
+        if (j !== rowIndex) return row;
+        const next = row.segments.map((seg, k) => (k === segIndex ? { ...seg, ...patch } : seg));
+        return { ...row, segments: next };
+      }),
+    );
+  };
+
+  const readyCount = matchedRows.filter(rowHasMeaning).length + pendingRows.filter((r) => r.meaning.trim()).length;
 
   const reset = () => {
     setText("");
@@ -255,6 +298,15 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
             <span className="font-semibold text-leaf-600">已匹配 {match.matched.length}</span>
             <span className="font-semibold text-sun-600">待补充 {match.unmatched.length}</span>
             {match.duplicates.length > 0 && <span className="text-slate-500">已在词库跳过 {match.duplicates.length}</span>}
+            {match.crossDeckDuplicates.length > 0 && (
+              <span className="text-slate-500">
+                已在其他词库跳过 {match.crossDeckDuplicates.length}
+                {(() => {
+                  const names = [...new Set(match.crossDeckDuplicates.map((d) => d.deckName))];
+                  return names.length > 0 ? `（${names.slice(0, 3).join("、")}${names.length > 3 ? " 等" : ""}）` : "";
+                })()}
+              </span>
+            )}
             {match.duplicatesInBatch > 0 && <span className="text-slate-500">批量内重复 {match.duplicatesInBatch}</span>}
             {match.truncated > 0 && <span className="text-coral-500">超过 {PASTE_MAX_WORDS} 上限，已截掉 {match.truncated} 个</span>}
             {match.errors.length > 0 && <span className="text-coral-500">格式错误 {match.errors.length} 行</span>}
@@ -276,21 +328,42 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
                 <p className="rounded-2xl border border-dashed border-slate-200 p-4 text-sm text-slate-400">没有匹配到的词。</p>
               ) : (
                 <div className="max-h-[46vh] space-y-2.5 overflow-y-auto pr-1">
-                  {matchedRows.map((r, i) => (
-                    <div key={`${r.word}-${i}`} className="space-y-1.5 rounded-2xl border border-slate-100 p-3">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold">{r.word}</span>
-                        <span className="rounded-lg bg-leaf-50 px-1.5 py-0.5 text-[11px] font-medium text-leaf-600">{SOURCE_LABEL[r.source]}</span>
-                        {r.pos && <span className="text-xs text-slate-400">{r.pos}</span>}
+                  {matchedRows.map((r, i) => {
+                    // 释义按词性分行（Issue #112）：每段一行，词性小框 + 中文意思输入框；
+                    // 无词性段只有意思输入框。直接读 state 里的 `segments`，
+                    // 不从 `meaning` 字符串重解析（中间态会丢框/丢行）。音标不显示。
+                    const rows = r.segments;
+                    return (
+                      <div key={`${r.word}-${i}`} className="space-y-1.5 rounded-2xl border border-slate-100 p-3">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold">{r.word}</span>
+                          <span className="rounded-lg bg-leaf-50 px-1.5 py-0.5 text-[11px] font-medium text-leaf-600">{SOURCE_LABEL[r.source]}</span>
+                        </div>
+                        {rows.map((seg, si) => (
+                          <div key={si} className="flex items-center gap-1.5">
+                            {seg.pos !== null && (
+                              <input
+                                value={seg.pos}
+                                size={Math.max(seg.pos.length, 1)}
+                                aria-label="词性"
+                                placeholder="词性"
+                                onChange={(e) => updateMatchedSegment(i, si, { pos: e.target.value })}
+                                className={posInputCls}
+                              />
+                            )}
+                            <input
+                              value={seg.meaning}
+                              aria-label={`中文释义第 ${si + 1} 行`}
+                              placeholder="中文释义"
+                              onChange={(e) => updateMatchedSegment(i, si, { meaning: e.target.value })}
+                              className={inputCls}
+                            />
+                          </div>
+                        ))}
+                        <input value={r.example} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, example: e.target.value } : row)))} placeholder="英文例句（可选）" className={inputCls} />
                       </div>
-                      <input value={r.meaning} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, meaning: e.target.value } : row)))} placeholder="中文释义 *" className={inputCls} />
-                      <div className="flex gap-1.5">
-                        <input value={r.phonetic} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, phonetic: e.target.value } : row)))} placeholder="音标" className={cn(rowInputCls, "min-w-0 flex-1")} />
-                        <input value={r.pos} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, pos: e.target.value } : row)))} placeholder="词性" className={cn(rowInputCls, "w-20 shrink-0")} />
-                      </div>
-                      <input value={r.example} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, example: e.target.value } : row)))} placeholder="英文例句（可选）" className={inputCls} />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -372,8 +372,8 @@ export interface CrossDeckDuplicate {
 
 /** 批量粘贴自动匹配（Issue #97）：一条已匹配的词，字段已由匹配链填好 */
 export interface MatchedWord extends WordInput {
-  /** 命中来源：vocab 用户词库 / builtin 内置词表 / ecdict ECDICT 词典表 */
-  source: "vocab" | "builtin" | "ecdict";
+  /** 命中来源：builtin 内置词表 / ecdict ECDICT 词典表（Issue #112：用户词库的词改走去重，不再进已匹配） */
+  source: "builtin" | "ecdict";
 }
 
 /** 批量粘贴自动匹配（Issue #97）：点「下一步」后的预览结果 */
@@ -384,6 +384,8 @@ export interface PasteMatchResult {
   unmatched: string[];
   /** 已在目标词库中：导入时跳过 */
   duplicates: string[];
+  /** 已在用户的其他词库中（Issue #112）：导入时跳过，附词库名 */
+  crossDeckDuplicates: CrossDeckDuplicate[];
   /** 格式非法的行 */
   errors: { line: number; reason: string }[];
   /** 超过 500 上限被截掉的有效单词数 */

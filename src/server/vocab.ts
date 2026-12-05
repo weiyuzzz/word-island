@@ -321,7 +321,11 @@ export async function importWords(input: ImportInput): Promise<ImportResult> {
 
 /**
  * 批量粘贴自动匹配（Issue #97）：点「下一步」后的预览。
- * 匹配链：自己的词库 → 内置词表 → ECDICT 表；三处都没有中文释义的进待补充。
+ * 去重（Issue #112）：扩大到用户全部本地词库——命中目标词库进 duplicates，
+ * 命中其他词库进 crossDeckDuplicates（附词库名）；deckId 为 null 时同样去重，
+ * 全部算其他词库。已删的词库无 words 行、自动排除；已恢复的内置词库有行、
+ * 自动包含。命中用户词库的词不再进“已匹配”。
+ * 匹配链：内置词表 → ECDICT 表；两处都没有中文释义的进待补充。
  * 注意：在线词典（dictionaryapi.dev）只返回英文释义，而导入要求中文释义，
  * 所以它永远给不出已匹配项——匹配链到此为止，不调在线 API（也避免了
  * 一次粘贴最多 500 次网络请求）。ECDICT 只有英文释义（definition、无
@@ -339,11 +343,11 @@ export async function matchPastedWords(deckId: number | null, text: string): Pro
     validCount: parsed.validCount,
   };
   if (parsed.words.length === 0) {
-    return { ...base, matched: [], unmatched: [], duplicates: [] };
+    return { ...base, matched: [], unmatched: [], duplicates: [], crossDeckDuplicates: [] };
   }
 
   // 与目标词库去重：原形或词元已在库中都算重复（粘贴 studies 而库里有 study 也跳过）。
-  // deckId 为空 = 导入到新建词库，库里没有词，跳过这步。
+  // deckId 为空 = 导入到新建词库，库里没有词，跳过这步（其他词库的去重在下面统一做）。
   let candidates = parsed.words;
   const duplicates: string[] = [];
   if (deckId) {
@@ -358,7 +362,7 @@ export async function matchPastedWords(deckId: number | null, text: string): Pro
     }
   }
   if (candidates.length === 0) {
-    return { ...base, matched: [], unmatched: [], duplicates };
+    return { ...base, matched: [], unmatched: [], duplicates, crossDeckDuplicates: [] };
   }
 
   // 原形 + 词元两套 key 一次查完，避免逐词 N+1
@@ -372,23 +376,36 @@ export async function matchPastedWords(deckId: number | null, text: string): Pro
   }
   const keyList = [...allKeys];
 
-  const vocabRows = await db
+  // 用户全部本地词库命中（Issue #112）：一次查完，inner join 取词库名。
+  // words.deckId 非空且带级联删除，已删的词库无行、自动排除；已恢复的
+  // 内置词库有行、自动包含；自定义词库同理。
+  const userWordRows = await db
     .select({
-      word: words.word,
       wordKey: words.wordKey,
-      phonetic: words.phonetic,
-      pos: words.pos,
-      meaning: words.meaning,
-      example: words.example,
-      translation: words.translation,
-      difficulty: words.difficulty,
+      deckId: words.deckId,
+      deckName: decks.name,
     })
     .from(words)
+    .innerJoin(decks, eq(decks.id, words.deckId))
     .where(and(eq(words.userId, uid), inArray(words.wordKey, keyList)))
     .orderBy(asc(words.id));
-  const vocabByKey = new Map<string, (typeof vocabRows)[number]>();
-  for (const r of vocabRows) {
-    if (!vocabByKey.has(r.wordKey)) vocabByKey.set(r.wordKey, r);
+  const userWordByKey = new Map<string, { deckId: number; deckName: string }>();
+  for (const r of userWordRows) {
+    if (!userWordByKey.has(r.wordKey)) userWordByKey.set(r.wordKey, { deckId: r.deckId, deckName: r.deckName });
+  }
+
+  // 去重优先级（两者都按“先命中者胜”，互不冲突）：
+  // ① 原形优先于词元：同一词先查原形 key（w），未命中再查词元 key（lemma）；
+  // ② 同一 key 在多个词库时取 id 最小的行（先播种/先建的词库）——
+  // userWordRows 已按 id 升序，userWordByKey 只保留每 key 的首个命中。
+  // 命中用户词库的词进 crossDeckDuplicates，不再进“已匹配”（vocab 来源已失效）。
+  const crossDeckDuplicates: CrossDeckDuplicate[] = [];
+  const matchCandidates: string[] = [];
+  for (const w of candidates) {
+    const lemma = lemmaByKey.get(w)!;
+    const hit = userWordByKey.get(w) ?? userWordByKey.get(lemma);
+    if (hit) crossDeckDuplicates.push({ word: w, deckId: hit.deckId, deckName: hit.deckName });
+    else matchCandidates.push(w);
   }
 
   const builtinByKey = new Map<string, WordInput>();
@@ -417,22 +434,8 @@ export async function matchPastedWords(deckId: number | null, text: string): Pro
 
   const matched: MatchedWord[] = [];
   const unmatched: string[] = [];
-  for (const w of candidates) {
+  for (const w of matchCandidates) {
     const lemma = lemmaByKey.get(w)!;
-    const vocab = vocabByKey.get(w) ?? vocabByKey.get(lemma);
-    if (vocab) {
-      matched.push({
-        word: vocab.word,
-        phonetic: vocab.phonetic,
-        pos: vocab.pos,
-        meaning: vocab.meaning,
-        example: vocab.example,
-        translation: vocab.translation,
-        difficulty: vocab.difficulty,
-        source: "vocab",
-      });
-      continue;
-    }
     const builtin = builtinByKey.get(w) ?? builtinByKey.get(lemma);
     if (builtin) {
       matched.push({ ...builtin, source: "builtin" });
@@ -455,7 +458,7 @@ export async function matchPastedWords(deckId: number | null, text: string): Pro
     }
     unmatched.push(w);
   }
-  return { ...base, matched, unmatched, duplicates };
+  return { ...base, matched, unmatched, duplicates, crossDeckDuplicates };
 }
 
 export async function exportDeck(deckId: number, format: ImportFormat): Promise<{ filename: string; content: string; mime: string }> {
