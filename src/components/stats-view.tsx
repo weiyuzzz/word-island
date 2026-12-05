@@ -227,164 +227,166 @@ export function StatsView({ data }: { data: StatsData }) {
         </Card>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
-        <section>
-          <SectionTitle>学习活跃度</SectionTitle>
-          <Card className="p-4">
-            <Heatmap points={data.heatmap} />
-          </Card>
-        </section>
-
-        <section>
-          <SectionTitle>薄弱词清单</SectionTitle>
-          <WeakWords words={data.weakWords} totalWords={data.totalWords} />
-        </section>
-      </div>
-
       <KnownWords words={data.knownWords} />
 
-      <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
-        <section>
-          <SectionTitle action={<Delta now={data.thisWeek.total} before={data.lastWeek.total} suffix=" 题" />}>最近 14 天学习量</SectionTitle>
-          <Card className="p-4">
-            <div className="h-56 md:h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.series} margin={{ top: 8, right: 8, left: -20, bottom: 0 }} barGap={2}>
-                  <CartesianGrid vertical={false} stroke="#eef1f5" />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} allowDecimals={false} />
-                  <Tooltip cursor={{ fill: "#f1f5f9" }} contentStyle={{ borderRadius: 16, border: "1px solid #e2e8f0", fontSize: 12 }} formatter={(v, name) => [v, name === "newLearned" ? "新词" : "复习"]} labelFormatter={(l) => `${l}`} />
-                  <Bar dataKey="newLearned" stackId="a" fill="#4ea8e6" radius={[0, 0, 4, 4]} />
-                  <Bar dataKey="reviewed" stackId="a" fill="#84d393" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="mt-2 flex items-center gap-4 text-xs text-slate-500">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-ocean-400" /> 新词
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-leaf-300" /> 复习
-              </span>
-              <span className="ml-auto">
-                本周 {data.thisWeek.total} 题（新词 {data.thisWeek.newLearned} / 复习 {data.thisWeek.reviewed}）
-              </span>
-            </div>
-          </Card>
-        </section>
+      <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr] lg:items-start">
+        <div className="space-y-6">
+          <section>
+            <SectionTitle>学习活跃度</SectionTitle>
+            <Card className="p-4">
+              <Heatmap points={data.heatmap} />
+            </Card>
+          </section>
 
-        <section>
-          <SectionTitle>掌握分布</SectionTitle>
-          <Card className="flex items-center gap-4 p-4">
-            <div className="h-40 w-40 shrink-0">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie data={pieData} dataKey="value" nameKey="name" innerRadius={45} outerRadius={70} paddingAngle={2} stroke="none">
-                    {pieData.map((d) => (
-                      <Cell key={d.key} fill={STATUS_COLORS[d.key]} />
-                    ))}
-                  </Pie>
-                  <Tooltip contentStyle={{ borderRadius: 16, border: "1px solid #e2e8f0", fontSize: 12 }} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-            <ul className="flex-1 space-y-2 text-sm">
-              {pieData.map((d) => (
-                <li key={d.key} className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATUS_COLORS[d.key] }} />
-                  <span className="text-slate-600">{d.name}</span>
-                  <span className="ml-auto font-semibold">{d.value}</span>
-                  <span className="w-10 text-right text-xs text-slate-400">{percent(d.value, data.totalWords)}%</span>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </section>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
-        <section>
-          <SectionTitle action={data.thisWeek.accuracy !== null && data.lastWeek.accuracy !== null ? <Delta now={Math.round(data.thisWeek.accuracy * 100)} before={Math.round(data.lastWeek.accuracy * 100)} suffix="%" /> : undefined}>正确率变化</SectionTitle>
-          <Card className="p-4">
-            {accuracySeries.length === 0 ? (
-              <div className="flex h-48 items-center justify-center text-sm text-slate-400">暂无数据</div>
-            ) : (
-              <div className="h-48 md:h-56">
+          <section>
+            <SectionTitle action={<Delta now={data.thisWeek.total} before={data.lastWeek.total} suffix=" 题" />}>最近 14 天学习量</SectionTitle>
+            <Card className="p-4">
+              <div className="h-56 md:h-64">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={accuracySeries} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="acc" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#2b8ad6" stopOpacity={0.35} />
-                        <stop offset="100%" stopColor="#2b8ad6" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
+                  <BarChart data={data.series} margin={{ top: 8, right: 8, left: -20, bottom: 0 }} barGap={2}>
                     <CartesianGrid vertical={false} stroke="#eef1f5" />
                     <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-                    <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-                    <Tooltip contentStyle={{ borderRadius: 16, border: "1px solid #e2e8f0", fontSize: 12 }} formatter={(v) => [`${v}%`, "正确率"]} />
-                    <Area type="monotone" dataKey="accuracy" stroke="#2b8ad6" strokeWidth={2.5} fill="url(#acc)" dot={{ r: 3, fill: "#2b8ad6" }} />
-                  </AreaChart>
+                    <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} allowDecimals={false} />
+                    <Tooltip cursor={{ fill: "#f1f5f9" }} contentStyle={{ borderRadius: 16, border: "1px solid #e2e8f0", fontSize: 12 }} formatter={(v, name) => [v, name === "newLearned" ? "新词" : "复习"]} labelFormatter={(l) => `${l}`} />
+                    <Bar dataKey="newLearned" stackId="a" fill="#4ea8e6" radius={[0, 0, 4, 4]} />
+                    <Bar dataKey="reviewed" stackId="a" fill="#84d393" radius={[4, 4, 0, 0]} />
+                  </BarChart>
                 </ResponsiveContainer>
               </div>
-            )}
-          </Card>
-        </section>
+              <div className="mt-2 flex items-center gap-4 text-xs text-slate-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-ocean-400" /> 新词
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-leaf-300" /> 复习
+                </span>
+                <span className="ml-auto">
+                  本周 {data.thisWeek.total} 题（新词 {data.thisWeek.newLearned} / 复习 {data.thisWeek.reviewed}）
+                </span>
+              </div>
+            </Card>
+          </section>
 
-        <section>
-          <SectionTitle>复习完成情况</SectionTitle>
-          <Card className="p-5">
-            <div className="flex items-center gap-5">
-              <Ring value={data.review.reviewedToday} max={Math.max(1, reviewTotal)} size={104} stroke={10} color="#55bb6a">
-                <div className="text-center leading-none">
-                  <div className="text-xl font-bold">{percent(data.review.reviewedToday, reviewTotal)}%</div>
-                  <div className="mt-1 text-[10px] text-slate-400">今日</div>
+          <section>
+            <SectionTitle action={data.thisWeek.accuracy !== null && data.lastWeek.accuracy !== null ? <Delta now={Math.round(data.thisWeek.accuracy * 100)} before={Math.round(data.lastWeek.accuracy * 100)} suffix="%" /> : undefined}>正确率变化</SectionTitle>
+            <Card className="p-4">
+              {accuracySeries.length === 0 ? (
+                <div className="flex h-48 items-center justify-center text-sm text-slate-400">暂无数据</div>
+              ) : (
+                <div className="h-48 md:h-56">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={accuracySeries} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id="acc" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#2b8ad6" stopOpacity={0.35} />
+                          <stop offset="100%" stopColor="#2b8ad6" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid vertical={false} stroke="#eef1f5" />
+                      <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                      <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                      <Tooltip contentStyle={{ borderRadius: 16, border: "1px solid #e2e8f0", fontSize: 12 }} formatter={(v) => [`${v}%`, "正确率"]} />
+                      <Area type="monotone" dataKey="accuracy" stroke="#2b8ad6" strokeWidth={2.5} fill="url(#acc)" dot={{ r: 3, fill: "#2b8ad6" }} />
+                    </AreaChart>
+                  </ResponsiveContainer>
                 </div>
-              </Ring>
-              <div className="flex-1 space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">今日已复习</span>
-                  <span className="font-semibold">{data.review.reviewedToday}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">当前待复习</span>
-                  <span className={cn("font-semibold", data.review.dueNow > 0 && "text-coral-500")}>{data.review.dueNow}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">24 小时内到期</span>
-                  <span className="font-semibold">{data.review.upcoming24h}</span>
+              )}
+            </Card>
+          </section>
+        </div>
+
+        <div className="space-y-6">
+          <section>
+            <SectionTitle>薄弱词清单</SectionTitle>
+            <WeakWords words={data.weakWords} totalWords={data.totalWords} />
+          </section>
+
+          <section>
+            <SectionTitle>掌握分布</SectionTitle>
+            <Card className="flex items-center gap-4 p-4">
+              <div className="h-40 w-40 shrink-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={pieData} dataKey="value" nameKey="name" innerRadius={45} outerRadius={70} paddingAngle={2} stroke="none">
+                      {pieData.map((d) => (
+                        <Cell key={d.key} fill={STATUS_COLORS[d.key]} />
+                      ))}
+                    </Pie>
+                    <Tooltip contentStyle={{ borderRadius: 16, border: "1px solid #e2e8f0", fontSize: 12 }} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <ul className="flex-1 space-y-2 text-sm">
+                {pieData.map((d) => (
+                  <li key={d.key} className="flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATUS_COLORS[d.key] }} />
+                    <span className="text-slate-600">{d.name}</span>
+                    <span className="ml-auto font-semibold">{d.value}</span>
+                    <span className="w-10 text-right text-xs text-slate-400">{percent(d.value, data.totalWords)}%</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </section>
+
+          <section>
+            <SectionTitle>复习完成情况</SectionTitle>
+            <Card className="p-5">
+              <div className="flex items-center gap-5">
+                <Ring value={data.review.reviewedToday} max={Math.max(1, reviewTotal)} size={104} stroke={10} color="#55bb6a">
+                  <div className="text-center leading-none">
+                    <div className="text-xl font-bold">{percent(data.review.reviewedToday, reviewTotal)}%</div>
+                    <div className="mt-1 text-[10px] text-slate-400">今日</div>
+                  </div>
+                </Ring>
+                <div className="flex-1 space-y-2 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">今日已复习</span>
+                    <span className="font-semibold">{data.review.reviewedToday}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">当前待复习</span>
+                    <span className={cn("font-semibold", data.review.dueNow > 0 && "text-coral-500")}>{data.review.dueNow}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">24 小时内到期</span>
+                    <span className="font-semibold">{data.review.upcoming24h}</span>
+                  </div>
                 </div>
               </div>
-            </div>
-            {data.review.dueNow > 0 && (
-              <Link href="/study?kind=review" className="mt-4 flex h-11 items-center justify-center rounded-2xl bg-coral-500 text-sm font-medium text-white hover:bg-coral-600">
-                立即复习 {data.review.dueNow} 个单词
-              </Link>
-            )}
-          </Card>
+              {data.review.dueNow > 0 && (
+                <Link href="/study?kind=review" className="mt-4 flex h-11 items-center justify-center rounded-2xl bg-coral-500 text-sm font-medium text-white hover:bg-coral-600">
+                  立即复习 {data.review.dueNow} 个单词
+                </Link>
+              )}
+            </Card>
+          </section>
 
-          <SectionTitle>
-            <span className="mt-6 inline-flex items-center gap-2">
-              <CalendarDays className="h-4 w-4 text-ocean-500" /> 连续学习记录
-            </span>
-          </SectionTitle>
-          <Card className="p-4">
-            <div className="grid grid-cols-7 gap-1.5">
-              {data.series.map((p) => (
-                <div key={p.date} className="text-center">
-                  <div className={cn("mx-auto grid h-9 w-9 place-items-center rounded-xl text-xs font-semibold", p.total > 0 ? (p.total >= 30 ? "bg-leaf-500 text-white" : p.total >= 10 ? "bg-leaf-300 text-leaf-800" : "bg-leaf-100 text-leaf-700") : "bg-slate-100 text-slate-300")} title={`${p.date}：${p.total} 题`}>
-                    {p.total > 0 ? p.total : "·"}
+          <section>
+            <SectionTitle>
+              <span className="inline-flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 text-ocean-500" /> 连续学习记录
+              </span>
+            </SectionTitle>
+            <Card className="p-4">
+              <div className="grid grid-cols-7 gap-1.5">
+                {data.series.map((p) => (
+                  <div key={p.date} className="text-center">
+                    <div className={cn("mx-auto grid h-9 w-9 place-items-center rounded-xl text-xs font-semibold", p.total > 0 ? (p.total >= 30 ? "bg-leaf-500 text-white" : p.total >= 10 ? "bg-leaf-300 text-leaf-800" : "bg-leaf-100 text-leaf-700") : "bg-slate-100 text-slate-300")} title={`${p.date}：${p.total} 题`}>
+                      {p.total > 0 ? p.total : "·"}
+                    </div>
+                    <div className="mt-1 text-[10px] text-slate-400">{p.label}</div>
                   </div>
-                  <div className="mt-1 text-[10px] text-slate-400">{p.label}</div>
-                </div>
-              ))}
-            </div>
-            <ProgressBar value={data.player.streak} max={Math.max(7, data.bestStreak)} className="mt-4" barClassName="bg-coral-400" />
-            <div className="mt-1 flex justify-between text-xs text-slate-400">
-              <span>当前连续 {data.player.streak} 天</span>
-              <span>目标 {Math.max(7, data.bestStreak)} 天</span>
-            </div>
-          </Card>
-        </section>
+                ))}
+              </div>
+              <ProgressBar value={data.player.streak} max={Math.max(7, data.bestStreak)} className="mt-4" barClassName="bg-coral-400" />
+              <div className="mt-1 flex justify-between text-xs text-slate-400">
+                <span>当前连续 {data.player.streak} 天</span>
+                <span>目标 {Math.max(7, data.bestStreak)} 天</span>
+              </div>
+            </Card>
+          </section>
+        </div>
       </div>
     </div>
   );
