@@ -89,3 +89,30 @@ export function joinMeaning(segments: MeaningSegment[]): string {
 export function hasMeaning(meaning: string): boolean {
   return parseMeaning(meaning).some((s) => s.meaning.trim() !== "");
 }
+
+/** ECDICT pos 列的百分比格式：每段 `词性:占比`，斜杠连接，如 "n:46/v:54" */
+const ECDICT_POS_RE = /^([A-Za-z]+:\d+(?:\.\d+)?)(\/[A-Za-z]+:\d+(?:\.\d+)?)*$/;
+
+/**
+ * ECDICT pos 百分比格式归一化（Issue #143）。
+ *
+ * ECDICT 的 pos 列存的是各词性占比（如 "n:46/v:54"），词卡单行兜底会原样
+ * 显示。取占比最高的词性，转成与 parseMeaning 一致的展示形式（如 "n."）。
+ * 只有整串严格匹配百分比格式、且胜出词性在白名单里时才归一化；其余一律
+ * 原样返回，绝不丢内容。并列时取第一个（稳定）。
+ */
+export function normalizeEcdictPos(pos: string): string {
+  if (!pos || !ECDICT_POS_RE.test(pos)) return pos;
+  let bestTag = "";
+  let bestPct = -1;
+  for (const seg of pos.split("/")) {
+    const [tag, pctStr] = seg.split(":");
+    const pct = Number(pctStr);
+    if (pct > bestPct) {
+      bestPct = pct;
+      bestTag = tag!.toLowerCase();
+    }
+  }
+  if (!POS_TAGS.has(bestTag)) return pos;
+  return `${bestTag}.`;
+}
