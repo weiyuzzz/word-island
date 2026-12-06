@@ -130,8 +130,10 @@ export type QuizMode = "en2zh" | "zh2en" | "spelling" | "context" | "listen" | "
  * dictation 混合练习 + 全部听写；review_dictation 只复习 + 全部听写；
  * new_dictation 只学新词 + 全部听写；
  * wrong / wrong_dictation 高频错词随机复习（正常题型 / 全听写），结果不计入统计。
+ * weak / weak_dictation 薄弱词精确复习（Issue #105）：题目 = 统计页 Top 12 的集合与顺序，
+ * 跳过攻克未到期词且不补位；像 review 一样计入统计 / SRS（正常题型 / 全听写）。
  */
-export type SessionKind = "mixed" | "review" | "new" | "dictation" | "review_dictation" | "new_dictation" | "wrong" | "wrong_dictation";
+export type SessionKind = "mixed" | "review" | "new" | "dictation" | "review_dictation" | "new_dictation" | "wrong" | "wrong_dictation" | "weak" | "weak_dictation";
 
 /** 存在数据库里的题目记录（包含正确答案，不会原样发给客户端） */
 export interface QuestionRecord {
@@ -417,6 +419,10 @@ export interface WeakWord {
   proficiency: number;
   wrongCount: number;
   correctCount: number;
+  /** 是否已攻克（Issue #60）：攻克后 21 天休整，期间不在精确复习里出题 */
+  conquered: boolean;
+  /** 下次复查时间；攻克未到期时统计页据此显示「已攻克 · N天后复查」 */
+  nextReviewAt: string | null;
 }
 
 /** 已标熟悉、永久退出复习的词（Issue #98），统计页列出、可逐个恢复复习 */

@@ -12,8 +12,9 @@ export default async function StudyPage({ searchParams }: { searchParams: Promis
   const deckParam = typeof params.deck === "string" ? Number(params.deck) : NaN;
   const kindParam = typeof params.kind === "string" ? params.kind : "mixed";
   // 入口兼容：旧值按「混合 + 全部听写」处理；其余未知值回落到混合练习
+  // weak / weak_dictation 不加空池回落——0 eligible 由 createSession 抛友好错误
   const normalizedKindParam = kindParam === "mixed_dictation" ? "dictation" : kindParam;
-  const kind: SessionKind = ["mixed", "review", "new", "dictation", "review_dictation", "new_dictation", "wrong", "wrong_dictation"].includes(normalizedKindParam)
+  const kind: SessionKind = ["mixed", "review", "new", "dictation", "review_dictation", "new_dictation", "wrong", "wrong_dictation", "weak", "weak_dictation"].includes(normalizedKindParam)
     ? (normalizedKindParam as SessionKind)
     : "mixed";
 

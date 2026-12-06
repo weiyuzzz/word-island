@@ -115,6 +115,50 @@ function summarize(points: DailyStatPoint[]) {
   };
 }
 
+/**
+ * 攻克休整判定（Issue #105）定义在 @/lib/utils，供服务端与客户端共用；
+ * 这里只做 re-export，老的 `from "./dashboard"` / `from "../dashboard"` 导入保持可用。
+ */
+export { isConqueredResting } from "@/lib/utils";
+
+/**
+ * 统计页薄弱词 Top 12（Issue #105 共享查询）：known=false、status != "new"，
+ * 按 wrongCount DESC、proficiency ASC、id ASC（并列决胜键，保证 Top 12 的集合
+ * 与顺序在统计页与精确会话两次调用间稳定）取 12 个；不过滤 conquered /
+ * nextReviewAt，也不要求 wrongCount > 0。统计页与精确复习（study.ts kind=weak）
+ * 共用此函数，保证两边看到的是同一组词、同一顺序。
+ */
+export async function getWeakWords(uid: number): Promise<WeakWord[]> {
+  const weakRows = await db
+    .select({
+      id: words.id,
+      word: words.word,
+      meaning: words.meaning,
+      status: wordProgress.status,
+      proficiency: wordProgress.proficiency,
+      wrongCount: wordProgress.wrongCount,
+      correctCount: wordProgress.correctCount,
+      conquered: wordProgress.conquered,
+      nextReviewAt: wordProgress.nextReviewAt,
+    })
+    .from(words)
+    .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
+    .where(and(eq(words.userId, uid), eq(wordProgress.known, false), ne(wordProgress.status, "new")))
+    .orderBy(desc(wordProgress.wrongCount), asc(wordProgress.proficiency), asc(words.id))
+    .limit(12);
+  return weakRows.map((r) => ({
+    id: r.id,
+    word: r.word,
+    meaning: r.meaning,
+    status: r.status as WordStatus,
+    proficiency: r.proficiency,
+    wrongCount: r.wrongCount,
+    correctCount: r.correctCount,
+    conquered: r.conquered,
+    nextReviewAt: r.nextReviewAt?.toISOString() ?? null,
+  }));
+}
+
 export async function getStats(): Promise<StatsData> {
   await ensureSeeded();
   const uid = await currentUserId();
@@ -165,30 +209,7 @@ export async function getStats(): Promise<StatsData> {
   const [activeRow] = await db.select({ count: sql<number>`count(*)::int` }).from(dailyStats).where(and(eq(dailyStats.userId, uid), sql`${dailyStats.total} > 0`));
   const todayStats = series[series.length - 1];
 
-  const weakRows = await db
-    .select({
-      id: words.id,
-      word: words.word,
-      meaning: words.meaning,
-      status: wordProgress.status,
-      proficiency: wordProgress.proficiency,
-      wrongCount: wordProgress.wrongCount,
-      correctCount: wordProgress.correctCount,
-    })
-    .from(words)
-    .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(eq(words.userId, uid), eq(wordProgress.known, false), ne(wordProgress.status, "new")))
-    .orderBy(desc(wordProgress.wrongCount), asc(wordProgress.proficiency))
-    .limit(12);
-  const weakWords: WeakWord[] = weakRows.map((r) => ({
-    id: r.id,
-    word: r.word,
-    meaning: r.meaning,
-    status: r.status as WordStatus,
-    proficiency: r.proficiency,
-    wrongCount: r.wrongCount,
-    correctCount: r.correctCount,
-  }));
+  const weakWords = await getWeakWords(uid);
 
   // 熟悉的词（Issue #98）：已标熟悉、永久退出复习的词，统计页列出、可逐个恢复复习
   const knownRows = await db

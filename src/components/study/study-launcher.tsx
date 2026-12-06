@@ -20,7 +20,7 @@ interface Props {
 }
 
 /** 第一步「学什么」：学习范围 */
-type Scope = "mixed" | "review" | "new" | "wrong";
+type Scope = "mixed" | "review" | "new" | "wrong" | "weak";
 /** 第二步「怎么练」：题型 */
 type Format = "mixed" | "dictation";
 
@@ -29,6 +29,7 @@ const SCOPES: { key: Scope; title: string; desc: string; icon: typeof Shuffle }[
   { key: "review", title: "只复习", desc: "巩固到期的单词", icon: Brain },
   { key: "new", title: "只学新词", desc: "认识新的单词", icon: Sparkles },
   { key: "wrong", title: "错题复习", desc: "随机抽高频错词，不计统计", icon: Target },
+  { key: "weak", title: "薄弱词复习", desc: "统计页 Top 12，按顺序复习", icon: BookOpen },
 ];
 
 const FORMATS: { key: Format; title: string; desc: string; icon: typeof Shuffle }[] = [
@@ -41,6 +42,7 @@ function kindFrom(scope: Scope, format: Format): SessionKind {
   if (scope === "wrong") return format === "dictation" ? "wrong_dictation" : "wrong";
   if (scope === "review") return format === "dictation" ? "review_dictation" : "review";
   if (scope === "new") return format === "dictation" ? "new_dictation" : "new";
+  if (scope === "weak") return format === "dictation" ? "weak_dictation" : "weak";
   return format === "dictation" ? "dictation" : "mixed";
 }
 
@@ -59,6 +61,10 @@ function scopeFormatFrom(kind: SessionKind): { scope: Scope; format: Format } {
       return { scope: "wrong", format: "mixed" };
     case "wrong_dictation":
       return { scope: "wrong", format: "dictation" };
+    case "weak":
+      return { scope: "weak", format: "mixed" };
+    case "weak_dictation":
+      return { scope: "weak", format: "dictation" };
     case "dictation":
       return { scope: "mixed", format: "dictation" };
     default:
@@ -177,6 +183,8 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
                     <Pill tone={active ? "ocean" : "slate"}>{due}</Pill>
                   ) : s.key === "new" ? (
                     <Pill tone={active ? "ocean" : "slate"}>{fresh}</Pill>
+                  ) : s.key === "weak" ? (
+                    <Pill tone={active ? "ocean" : "slate"}>Top 12 · 计入统计</Pill>
                   ) : (
                     <Pill tone="coral">{wrongCount} 错题 · 不计统计</Pill>
                   )}
