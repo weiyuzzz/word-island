@@ -269,7 +269,6 @@ export const gameSchemas = {
     responseMs: z.number().int().min(0).max(600000),
   }),
   finishExploration: z.number().int().positive(),
-  abandonExploration: z.number().int().positive(),
   claimQuest: z.string().trim().min(1).max(64),
   buyItem: z.string().trim().min(1).max(64),
   getGarden: z.enum(["all", "seed", "sprout", "sapling", "tree", "bloom"]),

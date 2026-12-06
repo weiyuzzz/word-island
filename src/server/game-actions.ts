@@ -2,7 +2,7 @@
 
 import type { ActionResult } from "@/lib/types";
 import { getGarden } from "./garden";
-import { abandonExploration, finishExploration, getMapState, resolveEvent, startExploration } from "./exploration";
+import { finishExploration, getMapState, resolveEvent, startExploration } from "./exploration";
 import { buyItem, claimQuest, getShopState } from "./quests";
 import { gameSchemas, sanitizeError } from "./validate";
 
@@ -36,12 +36,6 @@ export async function finishExplorationAction(explorationId: number) {
   const parsed = gameSchemas.finishExploration.safeParse(explorationId);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
   return run(() => finishExploration(parsed.data));
-}
-
-export async function abandonExplorationAction(explorationId: number) {
-  const parsed = gameSchemas.abandonExploration.safeParse(explorationId);
-  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  return run(() => abandonExploration(parsed.data));
 }
 
 // ---------- 任务 / 商店 ----------
