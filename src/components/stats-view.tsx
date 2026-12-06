@@ -7,7 +7,7 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, Res
 import { ArrowDownRight, ArrowUpRight, Brain, CalendarDays, CheckCircle2, Flame, Target, TrendingUp } from "lucide-react";
 import type { DailyStatPoint, KnownWord, StatsData, WeakWord } from "@/lib/types";
 import { STATUS_META } from "@/lib/game/srs";
-import { cn, percent } from "@/lib/utils";
+import { cn, daysUntilReview, isConqueredResting, percent } from "@/lib/utils";
 import { Card, ProgressBar, Ring, SectionTitle, useToast } from "./ui";
 import { ExportProgressButton } from "./export-progress-button";
 import { ImportProgressButton } from "./import-progress-button";
@@ -75,6 +75,9 @@ function Heatmap({ points }: { points: DailyStatPoint[] }) {
 }
 
 function WeakWords({ words, totalWords }: { words: WeakWord[]; totalWords: number }) {
+  // now 取首帧快照：render 里直接调 Date.now() 会触发 react-hooks/purity；
+  // hook 必须放在 early return 之前，否则违反 rules-of-hooks
+  const [nowMs] = useState(() => Date.now());
   if (words.length === 0) {
     return (
       <Card className="p-8 text-center">
@@ -84,27 +87,40 @@ function WeakWords({ words, totalWords }: { words: WeakWord[]; totalWords: numbe
       </Card>
     );
   }
+  // 攻克休整中（Issue #105）：与服务端共用 isConqueredResting（@/lib/utils），不内联复写
+  const isResting = (w: WeakWord) => isConqueredResting(w.conquered, w.nextReviewAt, new Date(nowMs));
+  const eligibleCount = words.filter((w) => !isResting(w)).length;
   return (
-    <Card className="divide-y divide-slate-100 p-2">
-      {words.map((w) => (
-        <div key={w.id} className="flex items-center gap-3 px-2 py-2.5">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-sm font-semibold">{w.word}</span>
-              <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{STATUS_META[w.status].label}</span>
+    <>
+      {eligibleCount > 0 && (
+        <Link href="/study?kind=weak" className="mb-3 flex h-11 items-center justify-center rounded-2xl bg-coral-500 text-sm font-medium text-white hover:bg-coral-600">
+          一键复习薄弱词（{eligibleCount} 个）
+        </Link>
+      )}
+      <Card className="divide-y divide-slate-100 p-2">
+        {words.map((w) => (
+          <div key={w.id} className="flex items-center gap-3 px-2 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-semibold">{w.word}</span>
+                <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{STATUS_META[w.status].label}</span>
+              </div>
+              <p className="truncate text-xs text-slate-500">{w.meaning}</p>
             </div>
-            <p className="truncate text-xs text-slate-500">{w.meaning}</p>
+            <div className="flex w-28 shrink-0 items-center gap-2">
+              <ProgressBar value={w.proficiency} max={100} height="h-1.5" className="flex-1" barClassName={w.status === "mastered" ? "bg-leaf-500" : "bg-ocean-400"} />
+              <span className="w-9 text-right text-[11px] text-slate-400">{w.proficiency}%</span>
+            </div>
+            {isResting(w) && (
+              <span className="shrink-0 rounded-full bg-leaf-50 px-2 py-0.5 text-[11px] font-medium text-leaf-600">已攻克 · {daysUntilReview(w.nextReviewAt, new Date(nowMs))}天后复查</span>
+            )}
+            {w.wrongCount > 0 && (
+              <span className="shrink-0 rounded-full bg-coral-50 px-2 py-0.5 text-[11px] font-medium text-coral-500">错 {w.wrongCount}</span>
+            )}
           </div>
-          <div className="flex w-28 shrink-0 items-center gap-2">
-            <ProgressBar value={w.proficiency} max={100} height="h-1.5" className="flex-1" barClassName={w.status === "mastered" ? "bg-leaf-500" : "bg-ocean-400"} />
-            <span className="w-9 text-right text-[11px] text-slate-400">{w.proficiency}%</span>
-          </div>
-          {w.wrongCount > 0 && (
-            <span className="shrink-0 rounded-full bg-coral-50 px-2 py-0.5 text-[11px] font-medium text-coral-500">错 {w.wrongCount}</span>
-          )}
-        </div>
-      ))}
-    </Card>
+        ))}
+      </Card>
+    </>
   );
 }
 

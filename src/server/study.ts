@@ -18,6 +18,7 @@ import type {
 import { blankSentence, dateKey, normalizeWord, pickRandom, shuffle } from "@/lib/utils";
 import { bumpDaily, ensureSeeded, lockPlayer, nextStreak, snapshot } from "./player";
 import { currentUserId } from "./session";
+import { getWeakWords, isConqueredResting } from "./dashboard";
 import { checkAchievements, getDailyTasks } from "./tasks";
 
 type WordRow = typeof words.$inferSelect;
@@ -183,6 +184,28 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
       .limit(size);
     if (wrongRows.length === 0) throw new Error("还没有错题记录：先正常练习，答错的单词会出现在这里。");
     selected = wrongRows.map((r) => ({ w: r.w, status: r.p.status as WordStatus, proficiency: r.p.proficiency }));
+  } else if (input.kind === "weak" || input.kind === "weak_dictation") {
+    // 薄弱词精确复习（Issue #105）：题目 = 统计页 Top 12 的集合与顺序；
+    // 跳过攻克未到期词，不补位；忽略 deckId（Top 12 是全词库的），
+    // 一节最多 12 题，不受默认 size=10 截断；0 个可复习时抛友好错误，不回落。
+    const weak = await getWeakWords(uid);
+    // MF-2：Top 12 为空（全新词库/全是新词）与「全在休整期」是两种情况，
+    // 前者没有薄弱词可休整，须先判，否则文案事实错误
+    if (weak.length === 0) throw new Error("还没有薄弱词：先正常练习，答错的单词会出现在这里。");
+    const eligible = weak.filter((w) => !isConqueredResting(w.conquered, w.nextReviewAt, now));
+    if (eligible.length === 0) throw new Error("薄弱词都在攻克休整期，稍后再来");
+    deckName = "全部词库";
+    const rows = await db
+      .select()
+      .from(words)
+      .where(and(eq(words.userId, uid), inArray(words.id, eligible.map((w) => w.id))));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    selected = eligible
+      .map((w) => {
+        const row = byId.get(w.id);
+        return row ? { w: row, status: w.status, proficiency: w.proficiency } : null;
+      })
+      .filter((s): s is { w: WordRow; status: WordStatus; proficiency: number } => s !== null);
   } else if (input.kind === "review" || input.kind === "review_dictation") {
     if (due.length === 0) throw new Error("当前没有需要复习的单词，先去学习新词吧！");
     selected = due.slice(0, size);
@@ -222,7 +245,8 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
     }
   }
 
-  selected = shuffle(selected);
+  // 精确模式（weak / weak_dictation）保持 Top 12 顺序，不打乱；其余模式打乱出题顺序
+  if (input.kind !== "weak" && input.kind !== "weak_dictation") selected = shuffle(selected);
 
   // 干扰项只从当前用户自己的词库中取，避免跨账号泄露
   const pool = await db
@@ -232,16 +256,16 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
     .orderBy(sql`random()`)
     .limit(80);
 
-  // 各题型的强制模式：dictation / wrong_dictation / review_dictation / new_dictation 均为整组纯拼写听写
+  // 各题型的强制模式：dictation / wrong_dictation / review_dictation / new_dictation / weak_dictation 均为整组纯拼写听写
   const forceModes: (QuizMode | undefined)[] = selected.map(() => {
-    if (input.kind === "dictation" || input.kind === "wrong_dictation" || input.kind === "review_dictation" || input.kind === "new_dictation") return "dictation";
+    if (input.kind === "dictation" || input.kind === "wrong_dictation" || input.kind === "review_dictation" || input.kind === "new_dictation" || input.kind === "weak_dictation") return "dictation";
     return undefined;
   });
   const questions = selected.map((s, i) => buildQuestion(s.w, s.status, pool, forceModes[i]));
 
   const [session] = await db
     .insert(studySessions)
-    .values({ userId: uid, deckId: input.deckId, deckName, kind: input.kind, questions, total: questions.length })
+    .values({ userId: uid, deckId: input.kind === "weak" || input.kind === "weak_dictation" ? null : input.deckId, deckName, kind: input.kind, questions, total: questions.length })
     .returning();
 
   const wordMap = new Map(selected.map((s) => [s.w.id, s.w]));

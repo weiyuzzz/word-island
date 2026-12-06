@@ -10,7 +10,7 @@ const WORD_INPUT = z.object({
   difficulty: z.number().int().min(1).max(5),
 });
 
-const SESSION_KIND = z.enum(["mixed", "review", "new", "dictation", "review_dictation", "new_dictation", "wrong", "wrong_dictation"]);
+const SESSION_KIND = z.enum(["mixed", "review", "new", "dictation", "review_dictation", "new_dictation", "wrong", "wrong_dictation", "weak", "weak_dictation"]);
 const WORD_STATUS = z.enum(["new", "learning", "review", "mastered"]);
 const IMPORT_FORMAT = z.enum(["csv", "json"]);
 
@@ -229,6 +229,9 @@ function isKnownError(e: unknown): boolean {
     msg.includes("登录失败次数过多") ||
     msg.includes("单词已存在") ||
     msg.includes("未找到") ||
+    // #105：薄弱词精确复习 0 个可复习时的友好错误，原样透传给用户
+    msg.includes("攻克休整期") ||
+    msg.includes("还没有薄弱词") ||
     msg.includes("已回答过") ||
     msg.includes("会话已结束") ||
     msg.includes("探索已结束") ||
