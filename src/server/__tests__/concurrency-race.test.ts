@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
-import { explorations, inventory, islandRaids, users } from "@/db/schema";
+import { decks, explorations, inventory, islandRaids, users, words } from "@/db/schema";
 import { dateKey } from "@/lib/utils";
 import { createUserAccount } from "../auth";
 import { ensureTodayRaid } from "../island-raid";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
+import { addToReadingVocab } from "../reading";
 import { __setUserForTest } from "../test-session";
 import { finishExploration, startExploration } from "../exploration";
 
@@ -81,6 +82,38 @@ describe("并发去重：唯一约束防重复记录 (#24)", () => {
       .from(islandRaids)
       .where(and(eq(islandRaids.userId, mainUserId), eq(islandRaids.day, day)));
     expect(rows.length).toBe(1);
+  });
+
+  it("两次并发收进拾词只产生一行、一个词库，两调用返回同一词 (#150)", async () => {
+    // 拾词 deck 与目标词都不存在：两路同时建 deck、同时插词，两处竞态同时触发。
+    const [first, second] = await Promise.all([
+      addToReadingVocab({ word: "serendipity", meaning: "意外发现美好事物的能力" }),
+      addToReadingVocab({ word: "serendipity", meaning: "意外发现美好事物的能力" }),
+    ]);
+    expect(second.wordId).toBe(first.wordId);
+    expect(second.deckId).toBe(first.deckId);
+    const wordRows = await db
+      .select()
+      .from(words)
+      .where(and(eq(words.deckId, first.deckId), eq(words.wordKey, "serendipity")));
+    expect(wordRows.length).toBe(1);
+    const deckRows = await db
+      .select()
+      .from(decks)
+      .where(and(eq(decks.userId, mainUserId), eq(decks.slug, "reading-picks")));
+    expect(deckRows.length).toBe(1);
+  });
+
+  it("重复收进拾词返回同一词，不新增行 (#150)", async () => {
+    const first = await addToReadingVocab({ word: "serendipity", meaning: "意外发现美好事物的能力" });
+    const second = await addToReadingVocab({ word: "serendipity", meaning: "意外发现美好事物的能力" });
+    expect(second.wordId).toBe(first.wordId);
+    expect(second.deckId).toBe(first.deckId);
+    const wordRows = await db
+      .select()
+      .from(words)
+      .where(and(eq(words.deckId, first.deckId), eq(words.wordKey, "serendipity")));
+    expect(wordRows.length).toBe(1);
   });
 
   it("唯一索引本身拒绝第二条 active 远征 / 第二条当日保卫战 (#24)", async () => {
