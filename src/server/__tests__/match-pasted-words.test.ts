@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
-import { decks } from "@/db/schema";
+import { decks, dictionaryEntries } from "@/db/schema";
 import { importEcdictCsv } from "../../../scripts/import-ecdict";
 import { createUserAccount } from "../auth";
 import { addWord, createDeck, deleteDeck, matchPastedWords, restoreBuiltinDeck } from "../vocab";
@@ -36,6 +36,10 @@ describe("粘贴去重扩大到全部本地词库（Issue #112）", () => {
     __setUserForTest(user.id);
     // ECDICT 小样本入库（幂等）
     await importEcdictCsv(pool, FIXTURE);
+    // Issue #158 用例：百分比格式 pos 的 ECDICT 行（夹具里没有这种格式，单插一条）
+    await db.insert(dictionaryEntries).values([
+      { word: "florp", wordKey: "florp", phonetic: "", definition: "", translation: "一种虚构的东西", pos: "n:46/v:54" },
+    ]);
     const target = await createDeck("批量导入目标", "");
     targetDeckId = target.id;
     const other = await createDeck("其他词库", "");
@@ -129,5 +133,20 @@ describe("粘贴去重扩大到全部本地词库（Issue #112）", () => {
     expect(r.matched[0]!.word).toBe("serendipity");
     expect(r.matched[0]!.source).toBe("ecdict");
     expect(r.unmatched).toEqual(["notrans", "zzzqqqx"]);
+  });
+
+  it("ECDICT 百分比 pos 归一化后才进已匹配（Issue #158）", async () => {
+    const r = await matchPastedWords(targetDeckId, "florp\nserendipity");
+    expect(r.duplicates).toEqual([]);
+    expect(r.crossDeckDuplicates).toEqual([]);
+    expect(r.matched.map((m) => m.word)).toEqual(["florp", "serendipity"]);
+    // n:46/v:54 → 最高占比 v.
+    const florp = r.matched.find((m) => m.word === "florp")!;
+    expect(florp.source).toBe("ecdict");
+    expect(florp.pos).toBe("v.");
+    // 非百分比格式原样透传
+    const serendipity = r.matched.find((m) => m.word === "serendipity")!;
+    expect(serendipity.source).toBe("ecdict");
+    expect(serendipity.pos).toBe("n");
   });
 });
