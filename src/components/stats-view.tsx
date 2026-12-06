@@ -12,6 +12,7 @@ import { Card, ProgressBar, Ring, SectionTitle, useToast } from "./ui";
 import { ExportProgressButton } from "./export-progress-button";
 import { ImportProgressButton } from "./import-progress-button";
 import { restoreKnownWordAction } from "@/server/actions";
+import { formatMeaningInline } from "./vocab/meaning-lines";
 
 const STATUS_COLORS: Record<string, string> = { new: "#cbd5e1", learning: "#f7c948", review: "#4ea8e6", mastered: "#55bb6a" };
 
@@ -105,7 +106,7 @@ function WeakWords({ words, totalWords }: { words: WeakWord[]; totalWords: numbe
                 <span className="truncate text-sm font-semibold">{w.word}</span>
                 <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{STATUS_META[w.status].label}</span>
               </div>
-              <p className="truncate text-xs text-slate-500">{w.meaning}</p>
+              <p className="truncate text-xs text-slate-500">{formatMeaningInline(w.meaning)}</p>
             </div>
             <div className="flex w-28 shrink-0 items-center gap-2">
               <ProgressBar value={w.proficiency} max={100} height="h-1.5" className="flex-1" barClassName={w.status === "mastered" ? "bg-leaf-500" : "bg-ocean-400"} />
@@ -152,7 +153,7 @@ function KnownWords({ words }: { words: KnownWord[] }) {
                 <span className="truncate text-sm font-semibold">{w.word}</span>
                 <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{STATUS_META[w.status].label}</span>
               </div>
-              <p className="truncate text-xs text-slate-500">{w.meaning}</p>
+              <p className="truncate text-xs text-slate-500">{formatMeaningInline(w.meaning)}</p>
             </div>
             <div className="flex w-28 shrink-0 items-center gap-2">
               <ProgressBar value={w.proficiency} max={100} height="h-1.5" className="flex-1" barClassName="bg-leaf-500" />

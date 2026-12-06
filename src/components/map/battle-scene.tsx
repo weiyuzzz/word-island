@@ -8,6 +8,7 @@ import { MODE_META } from "@/lib/game/srs";
 import { cn } from "@/lib/utils";
 import { Button, CoinIcon, SpeakButton, speak } from "../ui";
 import { MonsterArt } from "./monster-art";
+import { MeaningLines, formatMeaningInline } from "../vocab/meaning-lines";
 import { BattleCanvas, type FxKind } from "./scene-canvas";
 
 export type RunPhase = "question" | "feedback" | "reward" | "summary";
@@ -214,7 +215,7 @@ function Stem({ q }: { q: ClientQuestion }) {
   if (q.mode === "zh2en" || q.mode === "spelling") {
     return (
       <div>
-        <div className="text-xl font-bold md:text-2xl">{q.meaning}</div>
+        <div className="text-xl font-bold md:text-2xl"><MeaningLines meaning={q.meaning} /></div>
         <div className="mt-0.5 text-xs text-slate-500">
           {q.mode === "zh2en" ? "选中对应的英文词贝" : "把字母拼成符文，施放法术"} · {modeLabel}
         </div>
@@ -229,7 +230,7 @@ function Stem({ q }: { q: ClientQuestion }) {
         <span className="mx-1 inline-block min-w-[70px] border-b-2 border-dashed border-ocean-400 align-baseline">&nbsp;</span>
         {parts[1]}
       </p>
-      <div className="mt-0.5 text-xs text-slate-500">提示：{q.meaning} · {modeLabel}</div>
+      <div className="mt-0.5 text-xs text-slate-500">提示：<MeaningLines meaning={q.meaning} /> · {modeLabel}</div>
     </div>
   );
 }
@@ -281,6 +282,7 @@ export function BattleScene({ view, event, question, phase, renderMode, chosen, 
             regionKey={view.regionKey}
             phase={phase}
             options={opts}
+            optionsAreMeanings={question?.mode === "en2zh" || question?.mode === "listen"}
             chosen={chosen}
             correctAnswer={isFeedback ? (result?.correctAnswer ?? null) : null}
             pending={pending}
@@ -296,7 +298,7 @@ export function BattleScene({ view, event, question, phase, renderMode, chosen, 
             <div className="sr-only" role="group" aria-label="答案词贝">
               {opts.map((opt, i) => (
                 <button key={opt} type="button" disabled={phase !== "question" || pending} onClick={() => onSubmit(opt)}>
-                  选项 {i + 1}：{opt}
+                  选项 {i + 1}：{question?.mode === "en2zh" || question?.mode === "listen" ? formatMeaningInline(opt) : opt}
                 </button>
               ))}
             </div>
@@ -328,7 +330,7 @@ export function BattleScene({ view, event, question, phase, renderMode, chosen, 
             {isFeedback && result ? (
               <div className={cn("animate-pop rounded-2xl border-2 px-4 py-3 text-center shadow-soft", result.correct ? "border-leaf-300 bg-leaf-50/95 text-leaf-700" : "border-coral-400 bg-coral-100/95 text-coral-600")}>
                 <div className="text-lg font-bold">{result.correct ? `${result.attack.label}！命中` : "格挡住了"}</div>
-                <div className="mt-0.5 text-[11px] opacity-80">{result.correct ? `造成 ${result.attack.damage} 点伤害 · ${result.word.word}` : `正确词贝：${result.correctAnswer}`}</div>
+                <div className="mt-0.5 text-[11px] opacity-80">{result.correct ? `造成 ${result.attack.damage} 点伤害 · ${result.word.word}` : `正确词贝：${question?.mode === "en2zh" || question?.mode === "listen" ? formatMeaningInline(result.correctAnswer) : result.correctAnswer}`}</div>
               </div>
             ) : (
               <>
@@ -370,10 +372,10 @@ export function BattleScene({ view, event, question, phase, renderMode, chosen, 
                   onClick={() => onSubmit(opt)}
                   style={tokenStyle(i)}
                   className={cn("rune-token flex min-h-[52px] items-center gap-2 rounded-2xl border-2 px-2.5 py-2 text-left text-xs font-semibold leading-snug shadow-soft sm:text-sm", state)}
-                  aria-label={`选项 ${i + 1}：${opt}`}
+                  aria-label={`选项 ${i + 1}：${question?.mode === "en2zh" || question?.mode === "listen" ? formatMeaningInline(opt) : opt}`}
                 >
                   <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/70 text-[11px] font-bold text-sand-600">{i + 1}</span>
-                  <span className="min-w-0 flex-1 break-words">{opt}</span>
+                  <span className="min-w-0 flex-1 break-words">{question?.mode === "en2zh" || question?.mode === "listen" ? formatMeaningInline(opt) : opt}</span>
                 </button>
               );
             })}
@@ -448,7 +450,7 @@ export function BattleScene({ view, event, question, phase, renderMode, chosen, 
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span className="text-base font-bold">{result.word.word}</span>
                   {result.word.phonetic && <span className="font-mono text-[11px] text-slate-500">{result.word.phonetic}</span>}
-                  <span className="text-sm">{result.word.meaning}</span>
+                  <span className="text-sm">{formatMeaningInline(result.word.meaning)}</span>
                   <SpeakButton text={result.word.word} size="sm" />
                 </div>
                 {result.word.example && <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-slate-500">{result.word.example}</p>}
