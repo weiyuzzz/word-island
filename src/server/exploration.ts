@@ -731,8 +731,11 @@ export async function finishExploration(explorationId: number): Promise<Expediti
     if (!run) throw new Error("探索不存在");
     const region = getRegion(run.regionKey);
     const completed = run.resolvedEvents >= run.totalEvents && run.status === "active";
-    const bonusCoins = completed ? 25 : 8;
-    const bonusXp = completed ? 20 : 5;
+    // #149：零回答结算不发任何奖励、不写 regionProgress——开局免费（useTea=false
+    // 时不扣茶），否则开始→立即结算可零成本循环刷 8 金币 + 5 XP 并虚增 runs。
+    const zeroAnswered = run.answered === 0;
+    const bonusCoins = zeroAnswered ? 0 : completed ? 25 : 8;
+    const bonusXp = zeroAnswered ? 0 : completed ? 20 : 5;
     const player = await lockPlayer(tx, uid);
     const levelBefore = levelFromXp(player.xp).level;
 
@@ -752,27 +755,30 @@ export async function finishExploration(explorationId: number): Promise<Expediti
         .update(players)
         .set({ coins: player.coins + bonusCoins, xp: player.xp + bonusXp })
         .where(eq(players.id, player.id));
-      await tx
-        .insert(regionProgress)
-        .values({
-          userId: uid,
-          regionKey: run.regionKey,
-          runs: 1,
-          eventsResolved: run.resolvedEvents,
-          monstersDefeated: run.monstersDefeated,
-          chestsFound: run.chestsFound,
-          lastRunAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: [regionProgress.userId, regionProgress.regionKey],
-          set: {
-            runs: sql`${regionProgress.runs} + 1`,
-            eventsResolved: sql`${regionProgress.eventsResolved} + ${run.resolvedEvents}`,
-            monstersDefeated: sql`${regionProgress.monstersDefeated} + ${run.monstersDefeated}`,
-            chestsFound: sql`${regionProgress.chestsFound} + ${run.chestsFound}`,
+      // #149：零回答不写 regionProgress，不虚增区域“跑图次数”。
+      if (!zeroAnswered) {
+        await tx
+          .insert(regionProgress)
+          .values({
+            userId: uid,
+            regionKey: run.regionKey,
+            runs: 1,
+            eventsResolved: run.resolvedEvents,
+            monstersDefeated: run.monstersDefeated,
+            chestsFound: run.chestsFound,
             lastRunAt: new Date(),
-          },
-        });
+          })
+          .onConflictDoUpdate({
+            target: [regionProgress.userId, regionProgress.regionKey],
+            set: {
+              runs: sql`${regionProgress.runs} + 1`,
+              eventsResolved: sql`${regionProgress.eventsResolved} + ${run.resolvedEvents}`,
+              monstersDefeated: sql`${regionProgress.monstersDefeated} + ${run.monstersDefeated}`,
+              chestsFound: sql`${regionProgress.chestsFound} + ${run.chestsFound}`,
+              lastRunAt: new Date(),
+            },
+          });
+      }
     }
 
     const [finalRun] = await tx.select().from(explorations).where(eq(explorations.id, run.id));
@@ -802,13 +808,6 @@ export async function finishExploration(explorationId: number): Promise<Expediti
       quests: await getQuestViews(tx, uid),
     };
   });
-}
-
-export async function abandonExploration(explorationId: number): Promise<void> {
-  const uid = await currentUserId();
-  const [run] = await db.select().from(explorations).where(and(eq(explorations.id, explorationId), eq(explorations.userId, uid)));
-  if (!run) return;
-  await finishExploration(explorationId);
 }
 
 export { ITEMS, purchases };

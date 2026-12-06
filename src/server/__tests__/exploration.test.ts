@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
-import { explorationEvents, explorations, inventory, users, wordProgress, words } from "@/db/schema";
+import { explorationEvents, explorations, inventory, regionProgress, users, wordProgress, words } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
 import { __setUserForTest } from "../test-session";
@@ -44,8 +44,8 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
     return { eventKey: row.eventKey, payload };
   }
 
-  /** 完整跑完一场沙滩远征（全部答对并结算），供需要“探索进度 / 任务解锁”的用例自建数据（#12） */
-  async function completeBeachExploration(): Promise<void> {
+  /** 完整跑完一场沙滩远征（全部答对并结算），返回结算摘要，供需要“探索进度 / 任务解锁”的用例自建数据（#12） */
+  async function completeBeachExploration() {
     const run = await startExploration("beach", false);
     const rows = await db.select().from(explorationEvents).where(eq(explorationEvents.explorationId, run.id));
     const byKey = new Map(rows.map((r) => [r.eventKey, r]));
@@ -57,7 +57,7 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
         await resolveEvent({ eventKey: ev.eventKey, questionIndex: i, answer: payload.questions[i].correct, responseMs: 1200 });
       }
     }
-    await finishExploration(run.id);
+    return finishExploration(run.id);
   }
 
   it("区域解锁、探索生成、答题战斗与防重复发奖", async () => {
@@ -204,6 +204,43 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
     expect(["new", "learning", "review", "mastered"]).toContain(p.status);
     const [w] = await db.select().from(words).where(eq(words.id, p.wordId));
     expect(w.word.length).toBeGreaterThan(0);
+  });
+
+  it("零回答探索立即结算得 0 金币 0 XP 且不写 regionProgress (#149)", async () => {
+    const [user] = await db.select({ id: users.id }).from(users).where(eq(users.username, "tester"));
+    const run = await startExploration("beach", false);
+    const summary = await finishExploration(run.id);
+    expect(summary.answered).toBe(0);
+    expect(summary.bonusCoins).toBe(0);
+    expect(summary.bonusXp).toBe(0);
+    expect(summary.coinsEarned).toBe(0);
+    expect(summary.xpEarned).toBe(0);
+    // 玩家金币 / XP 与开局时一致（beforeEach 设为 5000 / 1200）
+    const player = (await getMapState()).player;
+    expect(player.coins).toBe(5000);
+    expect(player.xp).toBe(1200);
+    // regionProgress 无该区域记录，runs 不变（全新库中应无任何行）
+    const rows = await db.select().from(regionProgress).where(and(eq(regionProgress.userId, user.id), eq(regionProgress.regionKey, "beach")));
+    expect(rows.length).toBe(0);
+  });
+
+  it("abandonExplorationAction / abandonExploration 已下线，无任何调用方 (#149)", async () => {
+    const gameActions = await import("../game-actions");
+    expect("abandonExplorationAction" in gameActions).toBe(false);
+    const exploration = await import("../exploration");
+    expect("abandonExploration" in exploration).toBe(false);
+  });
+
+  it("正常完成远征奖励不变：完成奖 25 金币 20 XP，regionProgress.runs +1 (#149)", async () => {
+    const [user] = await db.select({ id: users.id }).from(users).where(eq(users.username, "tester"));
+    const summary = await completeBeachExploration();
+    expect(summary.completed).toBe(true);
+    expect(summary.answered).toBeGreaterThan(0);
+    expect(summary.bonusCoins).toBe(25);
+    expect(summary.bonusXp).toBe(20);
+    const [rp] = await db.select().from(regionProgress).where(and(eq(regionProgress.userId, user.id), eq(regionProgress.regionKey, "beach")));
+    expect(rp).toBeTruthy();
+    expect(rp.runs).toBe(1);
   });
 
   it("词池 <4 时生成失败不扣能量茶、无远征产生 (#6)", async () => {
