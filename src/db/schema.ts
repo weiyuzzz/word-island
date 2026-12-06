@@ -441,15 +441,21 @@ export const regionProgress = pgTable(
 
 // ---------- 书屿：文章池 / 每日推送 / 划词高亮 / 阅读笔记 ----------
 
-/** 全局共享的文章内容池（所有用户读同一份） */
+/** 全局共享的文章内容池（所有用户读同一份）；
+ *  用户导入文章（Issue #125）也存在这里以复用阅读器，但 ownerId 非空，
+ *  source='user-import'，且 expiresAt 置为过去、url 为空，见 user-articles.ts。 */
 export const articles = pgTable(
   "articles",
   {
     id: serial("id").primaryKey(),
-    source: text("source").notNull().default("manual"), // conversation | guardian | bbc | manual
+    source: text("source").notNull().default("manual"), // conversation | guardian | bbc | manual | user-import
     title: text("title").notNull(),
     author: text("author").notNull().default(""),
     url: text("url"), // 手动导入可为空
+    /** Issue #125：用户导入文章的归属（NULL = 公共/管理员推送文章）；仅本人可见 */
+    ownerId: integer("owner_id"),
+    /** Issue #125：链接导入时的原文链接（url 保持 NULL，避免多人导入同一链接撞唯一索引） */
+    sourceUrl: text("source_url"),
     topic: text("topic").notNull().default("general"),
     paragraphs: jsonb("paragraphs").$type<string[]>().notNull(),
     wordCount: integer("word_count").notNull().default(0),
@@ -461,7 +467,7 @@ export const articles = pgTable(
     publishedAt: timestamp("published_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("articles_url_idx").on(t.url)],
+  (t) => [uniqueIndex("articles_url_idx").on(t.url), index("articles_owner_idx").on(t.ownerId)],
 );
 
 /** 每用户每日三槽位投递：deep 精读（关联学习词）/ broad 泛读（难度匹配）/ news 热读（今日新闻） */
