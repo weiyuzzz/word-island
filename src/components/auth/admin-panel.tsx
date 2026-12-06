@@ -2,9 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { KeyRound, ShieldCheck, Trash2, UserPlus } from "lucide-react";
+import { KeyRound, ShieldCheck, Sparkles, Trash2, UserPlus } from "lucide-react";
 import type { AdminUserRow } from "@/server/auth";
-import { adminCreateUserAction, adminDeleteUserAction, adminResetPasswordAction } from "@/server/actions";
+import { adminCreateUserAction, adminDeleteUserAction, adminResetPasswordAction, pregenerateBuiltinExamplesAction } from "@/server/actions";
 import { Button, Card, useToast } from "../ui";
 import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 import { ReadingAdminCard } from "../reading/reading-admin";
@@ -28,6 +28,27 @@ export function AdminPanel({
   // Issue #22：刚创建账号的随机初始密码，只在这里展示一次——不存库、不写
   // 日志、没有再次查询的接口；管理员须当次复制转交给新用户，关闭后无法找回。
   const [createdPassword, setCreatedPassword] = useState<{ username: string; password: string } | null>(null);
+  /** AI 例句预生成（Issue #137）：上一次预生成的结果文案 */
+  const [pregenMsg, setPregenMsg] = useState<string | null>(null);
+
+  /** 内置词表例句预生成（Issue #137）：每次最多 200 个未缓存词；调用 AI，走服务端 key */
+  const pregenerate = () => {
+    confirm.confirm({
+      title: "预生成内置词表例句？",
+      description: "给内置词表（IELTS 等）里还没有例句缓存的词批量生成例句，每次最多处理 200 个词。会调用 AI（走服务端 key），视词数可能需要几分钟。",
+      confirmLabel: "开始生成",
+      onConfirm: () => {
+        setPregenMsg("正在生成，视词数可能需要几分钟…");
+        startTransition(async () => {
+          const res = await pregenerateBuiltinExamplesAction(200);
+          if (!res.ok) return setPregenMsg(res.error);
+          setPregenMsg(
+            `生成完成：新增 ${res.data.generated} 个，已有缓存 ${res.data.alreadyCached} 个${res.data.failed.length > 0 ? `，失败 ${res.data.failed.length} 个` : ""}`,
+          );
+        });
+      },
+    });
+  };
 
   const reload = () => {
     router.refresh();
@@ -82,6 +103,17 @@ export function AdminPanel({
       </div>
 
       <ReadingAdminCard pool={pool} />
+
+      <Card className="p-5">
+        <div className="text-sm font-semibold">AI 例句预生成</div>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500">给内置词表（IELTS 等）里还没有例句缓存的词批量生成例句，每次最多处理 200 个词；已有缓存的不重复生成。管理员不计入每日 50 次限额。</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button icon={<Sparkles className="h-4 w-4" />} loading={pending} onClick={pregenerate}>
+            预生成例句
+          </Button>
+          {pregenMsg && <span className="text-xs text-slate-500">{pregenMsg}</span>}
+        </div>
+      </Card>
 
       <Card className="p-5">
         <div className="text-sm font-semibold">新建账号</div>

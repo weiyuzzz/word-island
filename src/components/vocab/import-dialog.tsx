@@ -1,20 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, FileUp, Upload } from "lucide-react";
-import type { DeckSummary, ImportResult, MatchedWord, PasteMatchResult } from "@/lib/types";
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, FileUp, Sparkles, Upload } from "lucide-react";
+import type { DeckSummary, ImportResult, MatchedWord, PasteMatchResult, WordExample } from "@/lib/types";
 import { CSV_TEMPLATE, detectFormat, parseImport, type ImportFormat, type WordInput } from "@/lib/vocab/parse";
 import { joinMeaning, parseMeaning, type MeaningSegment } from "@/lib/vocab/parse-meaning";
 import { PASTE_MAX_WORDS } from "@/lib/vocab/paste";
-import { cn } from "@/lib/utils";
-import { checkCrossDeckDuplicatesAction, importWordsAction, matchPastedWordsAction } from "@/server/actions";
+import { cn, normalizeWord } from "@/lib/utils";
+import { checkCrossDeckDuplicatesAction, generateExamplesAction, importWordsAction, matchPastedWordsAction } from "@/server/actions";
 import { Button, Modal, useToast } from "../ui";
+import { ExampleSentences } from "./example-sentences";
 
 interface Props {
   open: boolean;
   onClose: () => void;
   decks: DeckSummary[];
   defaultDeckId: number | null;
+  /** AI 是否已配置（未配置时例句生成入口全部隐藏，Issue #137） */
+  aiEnabled: boolean;
   onDone: (result: ImportResult) => void;
   /** 只加一个词时回到词库页的手动添加表单 */
   onManualAdd?: () => void;
@@ -29,6 +32,28 @@ interface PendingRow {
   word: string;
   meaning: string;
   example: string;
+  translation: string;
+}
+
+/** 一次 AI 调用最多带的词数（与服务端 EXAMPLES_BATCH_SIZE 一致，Issue #137）。 */
+const AI_FILL_CHUNK = 20;
+
+/** 圆环进度（Issue #137）：真实进度 done/total，失败的词下方单独列出可重试。 */
+function FillProgressRing({ done, total }: { done: number; total: number }) {
+  const r = 26;
+  const c = 2 * Math.PI * r;
+  const pct = total === 0 ? 0 : done / total;
+  return (
+    <div className="relative h-16 w-16 shrink-0">
+      <svg width="64" height="64" viewBox="0 0 64 64" className="-rotate-90">
+        <circle cx="32" cy="32" r={r} fill="none" stroke="#e2e8f0" strokeWidth="6" />
+        <circle cx="32" cy="32" r={r} fill="none" stroke="#2b8ad6" strokeWidth="6" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - pct)} />
+      </svg>
+      <span className="absolute inset-0 grid place-items-center text-xs font-semibold text-slate-600">
+        {done}/{total}
+      </span>
+    </div>
+  );
 }
 
 /**
@@ -59,7 +84,7 @@ const inputCls = "h-9 w-full rounded-xl border border-slate-200 px-2.5 text-sm o
 /** 词性小框：内容包裹（size 按字数定宽）、不换行、不被挤压（Issue #112）；min-w 兜底，词性被清空重打时框不塌掉。不含 w-full。 */
 const posInputCls = "h-9 min-w-10 shrink-0 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-2 text-center text-sm outline-none focus:border-ocean-400";
 
-export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onManualAdd }: Props) {
+export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, onDone, onManualAdd }: Props) {
   const toast = useToast();
   const customDecks = decks.filter((d) => d.kind === "custom");
   const [target, setTarget] = useState<string>(defaultDeckId && customDecks.some((d) => d.id === defaultDeckId) ? String(defaultDeckId) : "new");
@@ -78,6 +103,20 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
   const [matchedRows, setMatchedRows] = useState<MatchedRow[]>([]);
   const [pendingRows, setPendingRows] = useState<PendingRow[]>([]);
   const pasteLines = useMemo(() => pasteText.split(/\r\n|\r|\n/).filter((l) => l.trim() !== "").length, [pasteText]);
+
+  // ---- AI 补齐例句（Issue #137） ----
+  /** 正在批量补齐 */
+  const [filling, setFilling] = useState(false);
+  /** 圆环进度：真实进度 done/total */
+  const [fillProgress, setFillProgress] = useState<{ done: number; total: number } | null>(null);
+  /** 失败的词（带原因），可逐个重试 */
+  const [fillFailed, setFillFailed] = useState<{ word: string; reason: string }[]>([]);
+  /** 每词 AI 生成的两句（日常 + 学术），供行内展示；确认导入时只把日常句写进例句栏 */
+  const [filledExamples, setFilledExamples] = useState<Record<string, WordExample[]>>({});
+  /** 例句由本次 AI 补齐的词（确认导入的 toast 报数用） */
+  const [aiFilledKeys, setAiFilledKeys] = useState<Set<string>>(new Set());
+  /** 正在单行生成的词（待补充行） */
+  const [generatingRow, setGeneratingRow] = useState<string | null>(null);
 
   const preview = useMemo(() => (text.trim() ? parseImport(text, format) : null), [text, format]);
   const previewWords = useMemo(() => preview?.items.map((it) => it.word) ?? [], [preview]);
@@ -142,9 +181,106 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
       }
       setMatch(m);
       setMatchedRows(m.matched.map((r) => ({ ...r, segments: toEditableSegments(r.meaning) })));
-      setPendingRows(m.unmatched.map((word) => ({ word, meaning: "", example: "" })));
+      setPendingRows(m.unmatched.map((word) => ({ word, meaning: "", example: "", translation: "" })));
+      setFillProgress(null);
+      setFillFailed([]);
+      setFilledExamples({});
+      setAiFilledKeys(new Set());
       setStep("review");
     });
+  };
+
+  /** 已匹配行缺例句且有主词义的个数（批量补齐的目标数；无主词义的行需用户先填意思） */
+  const missingExampleCount = useMemo(
+    () =>
+      matchedRows.filter((r) => !r.example.trim() && r.segments.some((s) => s.meaning.trim())).length,
+    [matchedRows],
+  );
+
+  /** 主词义（Issue #137：v1 取第一个释义段） */
+  const primaryMeaning = (row: MatchedRow): string => row.segments.find((s) => s.meaning.trim())?.meaning ?? "";
+
+  /** 把一词的 AI 生成结果写进行内：例句栏取日常句，翻译栏取日常句翻译，两句都留着展示 */
+  const applyGenerated = (word: string, examples: WordExample[]) => {
+    const daily = examples.find((e) => e.register === "daily") ?? examples[0];
+    if (!daily) return;
+    const key = normalizeWord(word);
+    setMatchedRows((rows) =>
+      rows.map((row) =>
+        normalizeWord(row.word) === key ? { ...row, example: daily.en, translation: daily.zh } : row,
+      ),
+    );
+    setFilledExamples((prev) => ({ ...prev, [word]: examples }));
+    setAiFilledKeys((prev) => new Set(prev).add(word));
+  };
+
+  /** 批量补齐例句（Issue #137）：仅已匹配缺例句的词，按 20 词一 chunk 顺序调，圆环显示真实进度 */
+  const fillAllExamples = async () => {
+    const targets = matchedRows
+      .map((row, index) => ({ row, index }))
+      .filter(({ row }) => !row.example.trim() && primaryMeaning(row));
+    if (targets.length === 0 || filling) return;
+    setFilling(true);
+    setFillFailed([]);
+    setFillProgress({ done: 0, total: targets.length });
+    const failed: { word: string; reason: string }[] = [];
+    for (let i = 0; i < targets.length; i += AI_FILL_CHUNK) {
+      const chunk = targets.slice(i, i + AI_FILL_CHUNK);
+      const res = await generateExamplesAction({ items: chunk.map(({ row }) => ({ word: row.word, meaning: primaryMeaning(row) })) });
+      if (!res.ok) {
+        for (const { row } of chunk) failed.push({ word: row.word, reason: res.error });
+      } else {
+        const byKey = new Map(res.data.results.map((r) => [normalizeWord(r.word), r]));
+        for (const { row } of chunk) {
+          const hit = byKey.get(normalizeWord(row.word));
+          if (hit) applyGenerated(row.word, hit.examples);
+        }
+        failed.push(...res.data.failed);
+      }
+      setFillFailed([...failed]);
+      setFillProgress({ done: Math.min(i + AI_FILL_CHUNK, targets.length), total: targets.length });
+      // 配额用完就停：继续调也只会失败
+      if (failed.some((f) => f.reason.includes("次数已用完"))) break;
+    }
+    setFilling(false);
+  };
+
+  /** 失败的词逐个重试（Issue #137）：只重试该词，不动其他行 */
+  const retryFailedWord = async (word: string) => {
+    const target = matchedRows.find((r) => r.word === word);
+    if (!target || filling) return;
+    const meaning = primaryMeaning(target);
+    if (!meaning) return;
+    setFillFailed((prev) => prev.filter((f) => f.word !== word));
+    const res = await generateExamplesAction({ items: [{ word, meaning }] });
+    if (!res.ok) {
+      setFillFailed((prev) => [...prev, { word, reason: res.error }]);
+      return;
+    }
+    const hit = res.data.results[0];
+    if (hit) applyGenerated(word, hit.examples);
+    else setFillFailed((prev) => [...prev, ...(res.data.failed.length > 0 ? res.data.failed : [{ word, reason: "暂时生成不了，请稍后再试" }])]);
+  };
+
+  /** 待补充行单行生成（Issue #137）：填好中文意思后可单独生成例句 */
+  const fillOnePendingRow = async (index: number) => {
+    const row = pendingRows[index];
+    if (!row || !row.meaning.trim() || generatingRow) return;
+    setGeneratingRow(row.word);
+    const res = await generateExamplesAction({ items: [{ word: row.word, meaning: row.meaning.trim() }] });
+    setGeneratingRow(null);
+    if (!res.ok) return toast({ kind: "error", title: res.error });
+    const hit = res.data.results[0];
+    if (hit) {
+      const daily = hit.examples.find((e) => e.register === "daily") ?? hit.examples[0];
+      if (daily) {
+        setPendingRows((rows) => rows.map((r, j) => (j === index ? { ...r, example: daily.en, translation: daily.zh } : r)));
+        setFilledExamples((prev) => ({ ...prev, [row.word]: hit.examples }));
+        setAiFilledKeys((prev) => new Set(prev).add(row.word));
+      }
+    } else {
+      toast({ kind: "error", title: res.data.failed[0]?.reason ?? "暂时生成不了，请稍后再试" });
+    }
   };
 
   /** 复核页「确认导入」：已匹配 + 已补齐的词拼成 JSON，走 importWords 老写入逻辑。
@@ -165,7 +301,7 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
       }));
     const readyPending: WordInput[] = pendingRows
       .filter((r) => r.meaning.trim())
-      .map((r) => ({ word: r.word, phonetic: "", pos: "", meaning: r.meaning.trim(), example: r.example.trim(), translation: "", difficulty: 2 }));
+      .map((r) => ({ word: r.word, phonetic: "", pos: "", meaning: r.meaning.trim(), example: r.example.trim(), translation: r.translation.trim(), difficulty: 2 }));
     const items = [...readyMatched, ...readyPending];
     if (items.length === 0) return toast({ kind: "error", title: "没有可导入的单词", description: "已匹配的词都有释义；待补充的词请先填写中文意思" });
     const deckId = target === "new" ? null : Number(target);
@@ -176,10 +312,15 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
       setResult(res.data);
       onDone(res.data);
       const skipped = matchedRows.length + pendingRows.length - items.length;
+      // AI 补齐报数（Issue #137）：本次导入的词里，例句由 AI 补齐的个数与仍缺例句的个数
+      const aiFilledCount = items.filter((it) => aiFilledKeys.has(it.word)).length;
+      const stillMissingCount = items.filter((it) => !it.example.trim()).length;
       const desc = [
         res.data.duplicates ? `跳过 ${res.data.duplicates} 个已存在的单词` : "",
         skipped > 0 ? `${skipped} 个待补充的词未填释义，未导入` : "",
         res.data.crossDeckDuplicates ? `${res.data.crossDeckDuplicates} 个在其他词库中也存在` : "",
+        aiFilledCount > 0 ? `例句已补齐 ${aiFilledCount} 个` : "",
+        stillMissingCount > 0 ? `${stillMissingCount} 个仍缺例句` : "",
       ]
         .filter(Boolean)
         .join("；");
@@ -212,6 +353,12 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
     setMatch(null);
     setMatchedRows([]);
     setPendingRows([]);
+    setFilling(false);
+    setFillProgress(null);
+    setFillFailed([]);
+    setFilledExamples({});
+    setAiFilledKeys(new Set());
+    setGeneratingRow(null);
     setStep("input");
   };
 
@@ -321,6 +468,37 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
               {match.errors.length > 20 && <li>… 共 {match.errors.length} 行</li>}
             </ul>
           )}
+          {aiEnabled && missingExampleCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-ocean-100 bg-ocean-50/50 px-3 py-2.5 text-sm">
+              <span className="text-slate-600">其中 {missingExampleCount} 个词没有例句</span>
+              <Button size="sm" variant="secondary" icon={<Sparkles className="h-4 w-4" />} loading={filling} disabled={filling} onClick={fillAllExamples}>
+                AI 补齐例句（{missingExampleCount} 个）
+              </Button>
+            </div>
+          )}
+          {fillProgress && (
+            <div className="flex items-start gap-3 rounded-2xl border border-slate-100 p-3">
+              <FillProgressRing done={fillProgress.done} total={fillProgress.total} />
+              <div className="min-w-0 flex-1 text-sm">
+                <div className="font-medium text-slate-700">
+                  {filling ? "正在生成例句…" : `已处理 ${fillProgress.done}/${fillProgress.total} 个${fillFailed.length > 0 ? `，${fillFailed.length} 个失败` : ""}`}
+                </div>
+                {fillFailed.length > 0 && (
+                  <ul className="mt-2 space-y-1">
+                    {fillFailed.map((f) => (
+                      <li key={f.word} className="flex flex-wrap items-center gap-2 text-xs text-coral-600">
+                        <span className="font-semibold">{f.word}</span>
+                        <span>{f.reason}</span>
+                        <button type="button" className="font-medium text-ocean-600 hover:underline" onClick={() => void retryFailedWord(f.word)}>
+                          重试
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
           <div className="grid gap-4 lg:grid-cols-2">
             <div>
               <div className="mb-2 text-sm font-semibold">已匹配（{match.matched.length}）<span className="ml-1 font-normal text-slate-400">字段已填好，可逐条改</span></div>
@@ -361,6 +539,7 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
                           </div>
                         ))}
                         <input value={r.example} onChange={(e) => setMatchedRows((rows) => rows.map((row, j) => (j === i ? { ...row, example: e.target.value } : row)))} placeholder="英文例句（可选）" className={inputCls} />
+                        {filledExamples[r.word] && <ExampleSentences examples={filledExamples[r.word]} />}
                       </div>
                     );
                   })}
@@ -381,6 +560,12 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, onDone, onMa
                       </div>
                       <input value={r.meaning} onChange={(e) => setPendingRows((rows) => rows.map((row, j) => (j === i ? { ...row, meaning: e.target.value } : row)))} placeholder="中文意思 *" className={inputCls} />
                       <input value={r.example} onChange={(e) => setPendingRows((rows) => rows.map((row, j) => (j === i ? { ...row, example: e.target.value } : row)))} placeholder="英文例句（可选）" className={inputCls} />
+                      {filledExamples[r.word] && <ExampleSentences examples={filledExamples[r.word]} />}
+                      {aiEnabled && r.meaning.trim() && !r.example.trim() && (
+                        <button type="button" className="text-xs font-medium text-ocean-600 hover:underline disabled:opacity-50" disabled={generatingRow === r.word} onClick={() => void fillOnePendingRow(i)}>
+                          {generatingRow === r.word ? "生成中…" : "AI 生成例句"}
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>

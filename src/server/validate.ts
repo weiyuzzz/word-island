@@ -88,6 +88,20 @@ export const schemas = {
     deckId: z.number().int().positive().nullable(),
     text: z.string().min(1).max(200000),
   }),
+  /** AI 例句生成（Issue #137）：一次请求最多 20 词（一个 AI 调用），客户端按 chunk 顺序调 */
+  generateExamples: z.object({
+    items: z
+      .array(
+        z.object({
+          word: z.string().trim().min(1).max(64),
+          meaning: z.string().trim().min(1).max(256),
+        }),
+      )
+      .min(1)
+      .max(20),
+  }),
+  /** 内置词表后台预生成（Issue #137）：管理员一次最多处理 500 个未缓存词 */
+  pregenerateBuiltinExamples: z.number().int().min(1).max(500).optional(),
   exportDeck: z.object({
     deckId: z.number().int().positive(),
     format: IMPORT_FORMAT,

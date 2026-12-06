@@ -10,6 +10,7 @@ import { normalizeWord } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
 import { ensureSeeded } from "./player";
 import { currentUserId } from "./session";
+import { getCachedExamplesMany } from "./examples";
 
 export async function listDecks(): Promise<DeckSummary[]> {
   await ensureSeeded();
@@ -96,6 +97,9 @@ export async function getWords(filter: WordFilter): Promise<{ items: WordView[];
     .limit(limit)
     .offset(offset);
 
+  // AI 例句缓存（Issue #137）：一次查完本页词的缓存，随词条一起返回
+  const cached = await getCachedExamplesMany(rows.map(({ w }) => w.wordKey));
+
   return {
     total: countRow?.count ?? 0,
     items: rows.map(({ w, p }) => ({
@@ -115,6 +119,7 @@ export async function getWords(filter: WordFilter): Promise<{ items: WordView[];
       wrongCount: p?.wrongCount ?? 0,
       nextReviewAt: p?.nextReviewAt?.toISOString() ?? null,
       lastReviewedAt: p?.lastReviewedAt?.toISOString() ?? null,
+      cachedExamples: cached.get(w.wordKey) ?? [],
     })),
   };
 }

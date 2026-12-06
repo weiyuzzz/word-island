@@ -10,6 +10,7 @@ import { createSession, finishSession, restoreKnownWord, selfAssess, setFamiliar
 import { claimTask } from "./tasks";
 import { addWord, createDeck, deleteDeck, deleteWord, exportDeck, findCrossDeckDuplicates, getWords, importWords, listDecks, matchPastedWords, restoreBuiltinDeck, shareDeck, updateWord } from "./vocab";
 import { exportProgress, importProgress } from "./backup";
+import { generateExamples, pregenerateBuiltinExamples } from "./examples";
 import {
   adminCreateUser,
   adminDeleteUser,
@@ -230,6 +231,24 @@ export async function matchPastedWordsAction(input: { deckId: number | null; tex
   const parsed = schemas.matchPastedWords.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
   return run(() => matchPastedWords(parsed.data.deckId, parsed.data.text));
+}
+
+/**
+ * AI 例句生成（Issue #137）：一次请求最多 20 词（一个 AI 调用）。
+ * 缓存命中不计配额；超限额时剩余词在 failed 里带配额提示，不抛错；
+ * 生成失败的词同样进 failed（「暂时生成不了」），不阻塞学习。
+ */
+export async function generateExamplesAction(input: { items: { word: string; meaning: string }[] }) {
+  const parsed = schemas.generateExamples.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => generateExamples(parsed.data.items));
+}
+
+/** 内置词表后台预生成（Issue #137）：管理员专用，内置词表缺缓存的词批量生成例句。 */
+export async function pregenerateBuiltinExamplesAction(limit?: number) {
+  const parsed = schemas.pregenerateBuiltinExamples.safeParse(limit);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => pregenerateBuiltinExamples(parsed.data ?? 200));
 }
 
 export async function exportDeckAction(deckId: number, format: ImportFormat) {

@@ -175,6 +175,13 @@ export interface ClientSession {
   questions: ClientQuestion[];
 }
 
+/** AI 例句（Issue #137）：一句英文 + 中文翻译 + 语域（日常口语 / 学术雅思） */
+export interface WordExample {
+  en: string;
+  zh: string;
+  register: "daily" | "academic";
+}
+
 export interface WordDetail {
   id: number;
   deckId: number;
@@ -195,6 +202,8 @@ export interface WordView extends WordDetail {
   wrongCount: number;
   nextReviewAt: string | null;
   lastReviewedAt: string | null;
+  /** AI 例句全局缓存（Issue #137）：该词已生成的两句，无则 []；用户自改的 words.example 另见 WordDetail.example */
+  cachedExamples: WordExample[];
 }
 
 export interface PlayerSnapshot {

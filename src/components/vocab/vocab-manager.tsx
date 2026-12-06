@@ -2,16 +2,18 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { AlertCircle, AudioLines, BookOpen, Download, FolderPlus, Loader2, Pencil, Play, Plus, RotateCcw, Search, Share2, Trash2, Upload, X } from "lucide-react";
-import type { DeckSummary, ImportResult, WordStatus, WordView } from "@/lib/types";
+import { AlertCircle, AudioLines, BookOpen, Download, FolderPlus, Loader2, Pencil, Play, Plus, RotateCcw, Search, Share2, Sparkles, Trash2, Upload, X } from "lucide-react";
+import type { DeckSummary, ImportResult, WordExample, WordStatus, WordView } from "@/lib/types";
 import { STATUS_META, proficiencyLabel } from "@/lib/game/srs";
 import { BUILTIN_DECKS } from "@/data/vocabulary";
 import type { ImportFormat, WordInput } from "@/lib/vocab/parse";
+import { parseMeaning } from "@/lib/vocab/parse-meaning";
 import { cn, formatRelativeTime, percent } from "@/lib/utils";
-import { addWordAction, audioStatsAction, backfillAudioAction, checkCrossDeckDuplicatesAction, createDeckAction, deleteDeckAction, deleteWordAction, exportDeckAction, getWordsAction, listDecksAction, restoreBuiltinDeckAction, shareDeckAction, updateWordAction } from "@/server/actions";
+import { addWordAction, audioStatsAction, backfillAudioAction, checkCrossDeckDuplicatesAction, createDeckAction, deleteDeckAction, deleteWordAction, exportDeckAction, generateExamplesAction, getWordsAction, listDecksAction, restoreBuiltinDeckAction, shareDeckAction, updateWordAction } from "@/server/actions";
 import { Button, Card, EmptyState, Modal, Pill, ProgressBar, STATUS_TONE, SpeakButton, useToast } from "../ui";
 import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 import { ImportDialog } from "./import-dialog";
+import { ExampleSentences } from "./example-sentences";
 
 const STATUS_FILTERS: { key: WordStatus | "all"; label: string }[] = [
   { key: "all", label: "全部" },
@@ -35,7 +37,7 @@ function download(filename: string, content: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function VocabManager({ initialDecks, initialDeckId, initialAudioStats }: { initialDecks: DeckSummary[]; initialDeckId: number | null; initialAudioStats: { total: number; cached: number } }) {
+export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, aiEnabled }: { initialDecks: DeckSummary[]; initialDeckId: number | null; initialAudioStats: { total: number; cached: number }; aiEnabled: boolean }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [decks, setDecks] = useState(initialDecks);
@@ -54,6 +56,9 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats }:
   const [newDeckName, setNewDeckName] = useState("");
   const [share, setShare] = useState<{ name: string; content: string } | null>(null);
   const [detail, setDetail] = useState<WordView | null>(null);
+  /** 词卡详情里刚生成的例句（Issue #137）：生成后立即展示，下次 load() 后走 detail.cachedExamples */
+  const [detailExamples, setDetailExamples] = useState<WordExample[] | null>(null);
+  const [generatingDetail, setGeneratingDetail] = useState(false);
   const [editing, setEditing] = useState<{ id: number | null; form: WordInput } | null>(null);
   const [pending, startTransition] = useTransition();
   const [audioStats, setAudioStats] = useState(initialAudioStats);
@@ -96,6 +101,30 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats }:
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
+
+  const openDetail = (w: WordView) => {
+    setDetailExamples(null);
+    setDetail(w);
+  };
+
+  /** 词卡单个生成例句（Issue #137）：按主词义生成，两句写进全局缓存，详情里立即展示 */
+  const generateDetailExamples = (w: WordView) => {
+    const first = parseMeaning(w.meaning)[0];
+    const meaning = first?.meaning?.trim() ? first.meaning : w.meaning;
+    setGeneratingDetail(true);
+    startTransition(async () => {
+      const res = await generateExamplesAction({ items: [{ word: w.word, meaning }] });
+      setGeneratingDetail(false);
+      if (!res.ok) return toast({ kind: "error", title: res.error });
+      const hit = res.data.results[0];
+      if (hit) {
+        setDetailExamples(hit.examples);
+        if (!hit.fromCache) void load();
+      } else {
+        toast({ kind: "error", title: res.data.failed[0]?.reason ?? "暂时生成不了，请稍后再试" });
+      }
+    });
+  };
 
   const backfillAudio = () => {
     setBackfillMsg("正在补齐，视词库大小可能需要几秒到几分钟…");
@@ -423,7 +452,7 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats }:
               <>
                 <div className={cn("grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3", loading && "opacity-60")}>
                   {data.items.map((w) => (
-                    <Card key={w.id} onClick={() => setDetail(w)} className="p-4 transition hover:shadow-lift">
+                    <Card key={w.id} onClick={() => openDetail(w)} className="p-4 transition hover:shadow-lift">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -489,6 +518,20 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats }:
                 {detail.translation && <p className="mt-1 text-slate-500">{detail.translation}</p>}
               </div>
             )}
+            {/* AI 例句（Issue #137）：用户自改例句优先展示；缓存里的两句（与自改例句去重后）随后展示；都没有且已配置 AI 时给生成按钮 */}
+            {(() => {
+              const cached = (detailExamples ?? detail.cachedExamples).filter((e) => e.en.trim() !== detail.example.trim());
+              return (
+                <>
+                  <ExampleSentences examples={cached} />
+                  {cached.length === 0 && !detail.example.trim() && aiEnabled && (
+                    <Button variant="secondary" icon={<Sparkles className="h-4 w-4" />} loading={generatingDetail} onClick={() => generateDetailExamples(detail)}>
+                      生成例句
+                    </Button>
+                  )}
+                </>
+              );
+            })()}
             <div className="grid grid-cols-3 gap-2 text-center text-sm">
               <div className="rounded-2xl bg-slate-50 p-3">
                 <div className="text-lg font-bold">{detail.proficiency}%</div>
@@ -599,6 +642,7 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats }:
         onClose={() => setImportOpen(false)}
         decks={decks}
         defaultDeckId={isCustom ? deckId : null}
+        aiEnabled={aiEnabled}
         onDone={onImported}
         onManualAdd={() => {
           setImportOpen(false);

@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { EventPayload, RunReportWord } from "@/lib/game/model";
-import type { QuestionRecord, RaidWave } from "@/lib/types";
+import type { QuestionRecord, RaidWave, WordExample } from "@/lib/types";
 
 /** 二进制音频存储 */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -63,6 +63,32 @@ export const dictionaryEntries = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("dictionary_entries_word_key_idx").on(t.wordKey)],
+);
+
+// ---------- AI 例句全局缓存（Issue #137） ----------
+
+/**
+ * AI 例句缓存：每个词只生成一次，全站共用（user_id 恒为 NULL，不按用户隔离）。
+ * - examples 为两句 [{en, zh, register}]：一句日常口语 + 一句学术 / 雅思风格，
+ *   同一次 AI 调用生成；按主词义（第一个释义段）生成。
+ * - 用户自己改的例句存在自己词条的 words.example 字段上，作为 override，
+ *   不写这张表；缓存命中不计 AI 配额。
+ * - 成本上限是词表大小，不是用户数；没有「换一批」，缓存一经写入不再覆盖。
+ */
+export const wordExamples = pgTable(
+  "word_examples",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id"), // 全局共享：恒为 NULL
+    word: text("word").notNull(),
+    wordKey: text("word_key").notNull(),
+    examples: jsonb("examples").$type<WordExample[]>().notNull(),
+    model: text("model").notNull().default(""),
+    promptVersion: integer("prompt_version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("word_examples_word_key_idx").on(t.wordKey)],
 );
 
 // ---------- 账号 ----------
