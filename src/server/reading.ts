@@ -4,6 +4,7 @@ import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzl
 import { levelFromXp } from "@/lib/game/economy";
 import { BUILTIN_DECKS } from "@/data/vocabulary";
 import { lemmatize, noteKeyFor, type NoteType } from "@/lib/reading/text";
+import { normalizeEcdictPos } from "@/lib/vocab/parse-meaning";
 import { dateKey, normalizeWord, shiftDateKey, shuffle } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
 import { analyzeSentence } from "./ai";
@@ -767,10 +768,11 @@ export async function lookupWord(word: string): Promise<LookupResult | null> {
     else {
       const ecdict = await lookupInEcdict(key, lemma);
       if (ecdict?.translation) {
-        base = { word: ecdict.word, phonetic: ecdict.phonetic, pos: ecdict.pos, meaning: ecdict.translation, meaningLang: "zh", inVocab: false, source: "ecdict" };
+        // ECDICT pos 是百分比格式（如 n:46/v:54），归一化后才进词卡（Issue #143）
+        base = { word: ecdict.word, phonetic: ecdict.phonetic, pos: normalizeEcdictPos(ecdict.pos), meaning: ecdict.translation, meaningLang: "zh", inVocab: false, source: "ecdict" };
       } else if (ecdict?.definition) {
         // ECDICT 有英文释义、无中文翻译时，用英文释义，仍优先于在线 API
-        base = { word: ecdict.word, phonetic: ecdict.phonetic, pos: ecdict.pos, meaning: ecdict.definition, meaningLang: "en", inVocab: false, source: "ecdict" };
+        base = { word: ecdict.word, phonetic: ecdict.phonetic, pos: normalizeEcdictPos(ecdict.pos), meaning: ecdict.definition, meaningLang: "en", inVocab: false, source: "ecdict" };
       } else {
         const dict = await lookupInDictionaryApi(key);
         if (dict) base = { word: key, phonetic: dict.phonetic, pos: dict.pos, meaning: dict.meaning, meaningLang: "en", inVocab: false, source: "api" };
