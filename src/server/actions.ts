@@ -45,6 +45,17 @@ import {
   saveProgress,
   setNoteFamiliarity,
 } from "./reading";
+import {
+  createBook,
+  deleteBook,
+  deleteBookNote,
+  finishBook,
+  removeBookHighlight,
+  saveBookHighlight,
+  saveBookNote,
+  saveBookProgress,
+  setBookNoteFamiliarity,
+} from "./books";
 import { importManualArticle, ingestNews, ingestSource } from "./reading-source";
 import { sanitizeError, schemas } from "./validate";
 import { clientIpFromHeaders } from "./rate-limit";
@@ -563,4 +574,78 @@ export async function ingestArticlesAction(source: "conversation" | "guardian" |
     if (parsed.data === "news") return ingestNews();
     return ingestSource(parsed.data);
   });
+}
+
+// ---------- 书架（Issue #126，独立通道，不占每日文章名额） ----------
+
+export async function createBookAction(input: { title: string; author?: string; format: "txt" | "epub"; content: string }) {
+  const parsed = schemas.createBook.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => createBook(parsed.data));
+}
+
+export async function saveBookProgressAction(input: { bookId: number; chapterIndex: number; paragraphIndex: number; addSeconds: number }) {
+  const parsed = schemas.saveBookProgress.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => saveBookProgress(parsed.data.bookId, parsed.data.chapterIndex, parsed.data.paragraphIndex, parsed.data.addSeconds));
+}
+
+export async function finishBookAction(bookId: number) {
+  const parsed = schemas.finishBook.safeParse(bookId);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => finishBook(parsed.data));
+}
+
+export async function deleteBookAction(bookId: number) {
+  const parsed = schemas.deleteBook.safeParse(bookId);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => deleteBook(parsed.data));
+}
+
+export async function saveBookHighlightAction(input: {
+  bookId: number;
+  chapterIndex: number;
+  paragraphIndex: number;
+  startOffset: number;
+  endOffset: number;
+  color: "sun" | "leaf" | "ocean";
+}) {
+  const parsed = schemas.saveBookHighlight.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => saveBookHighlight(parsed.data));
+}
+
+export async function removeBookHighlightAction(id: number) {
+  const parsed = schemas.removeBookHighlight.safeParse(id);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => removeBookHighlight(parsed.data));
+}
+
+export async function saveBookNoteAction(input: {
+  bookId: number;
+  chapterIndex: number;
+  paragraphIndex: number;
+  startOffset: number;
+  endOffset: number;
+  quote: string;
+  noteType: "expression" | "phrase" | "grammar" | "long_sentence";
+  content: string;
+  tags: string[];
+  aiAnalysis?: string | null;
+}) {
+  const parsed = schemas.saveBookNote.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => saveBookNote(parsed.data));
+}
+
+export async function bookNoteFamiliarityAction(ids: number[], familiarity: string) {
+  const parsed = schemas.bookNoteFamiliarity.safeParse({ ids, familiarity });
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => setBookNoteFamiliarity(parsed.data.ids, parsed.data.familiarity));
+}
+
+export async function deleteBookNoteAction(id: number) {
+  const parsed = schemas.deleteBookNote.safeParse(id);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => deleteBookNote(parsed.data));
 }

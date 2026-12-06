@@ -598,3 +598,116 @@ export const inboxWords = pgTable(
   },
   (t) => [index("inbox_words_user_status_created_idx").on(t.userId, t.status, t.createdAt)],
 );
+
+// ---------- 书架：书籍 / 章节 / 阅读进度（Issue #126） ----------
+//
+// 书是 #127（用户导入英文书）、#128（管理员推书）、#129（首页 UI）的地基。
+// 书架是独立通道：书籍不进 article_deliveries，不占每日三槽名额，不参与
+// 每日推送生成；读完奖励与文章一致（150 金币 / 50 XP，见 books.ts）。
+// 章节正文存为 paragraphs（jsonb string[]），与 articles.paragraphs 同构，
+// 因此书籍章节可直接复用现有 ReaderView（划词查卡 / 高亮 / 笔记 / 进度）。
+
+/**
+ * 书籍：userId 为 NULL = 系统书（所有用户可见，管理员推书用）；
+ * 有值 = 该用户的私有书（仅本人可见、可删）。
+ * source：txt | epub | manual（预留）| system（预留）。
+ */
+export const books = pgTable(
+  "books",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id"),
+    title: text("title").notNull(),
+    author: text("author").notNull().default(""),
+    source: text("source").notNull().default("txt"), // txt | epub | manual | system
+    totalChapters: integer("total_chapters").notNull().default(0),
+    wordCount: integer("word_count").notNull().default(0),
+    level: integer("level").notNull().default(3), // 1-5 难度，与 articles.level 同标尺
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("books_user_idx").on(t.userId)],
+);
+
+/** 章节：chapterIndex 从 0 起，与段落进度下标保持同一 0-based 约定 */
+export const chapters = pgTable(
+  "chapters",
+  {
+    id: serial("id").primaryKey(),
+    bookId: integer("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    chapterIndex: integer("chapter_index").notNull(),
+    title: text("title").notNull(),
+    paragraphs: jsonb("paragraphs").$type<string[]>().notNull(),
+    wordCount: integer("word_count").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("chapters_book_index_idx").on(t.bookId, t.chapterIndex)],
+);
+
+/** 每用户每本书一行进度：当前章节 + 章内段落，断点续读只读这一行 */
+export const bookProgress = pgTable(
+  "book_progress",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id"),
+    bookId: integer("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    chapterIndex: integer("chapter_index").notNull().default(0),
+    paragraphIndex: integer("paragraph_index").notNull().default(0),
+    readSeconds: integer("read_seconds").notNull().default(0),
+    status: text("status").notNull().default("reading"), // reading | finished
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("book_progress_user_book_idx").on(t.userId, t.bookId)],
+);
+
+/** 书籍划词高亮：与 article_highlights 同形，键改为 (bookId, chapterIndex) */
+export const bookHighlights = pgTable(
+  "book_highlights",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id"),
+    bookId: integer("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    chapterIndex: integer("chapter_index").notNull(),
+    paragraphIndex: integer("paragraph_index").notNull(),
+    startOffset: integer("start_offset").notNull(),
+    endOffset: integer("end_offset").notNull(),
+    text: text("text").notNull(),
+    color: text("color").notNull().default("sun"), // sun | leaf | ocean
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("book_highlights_user_book_idx").on(t.userId, t.bookId)],
+);
+
+/** 书籍阅读笔记：与 article_notes 同形，键改为 (bookId, chapterIndex) */
+export const bookNotes = pgTable(
+  "book_notes",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id"),
+    bookId: integer("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    chapterIndex: integer("chapter_index").notNull(),
+    paragraphIndex: integer("paragraph_index").notNull().default(0),
+    startOffset: integer("start_offset").notNull().default(0),
+    endOffset: integer("end_offset").notNull().default(0),
+    quote: text("quote").notNull(),
+    noteKey: text("note_key").notNull().default(""),
+    noteType: text("note_type").notNull().default("phrase"), // expression | phrase | grammar | long_sentence
+    content: text("content").notNull().default(""),
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
+    familiarity: text("familiarity").notNull().default("unmarked"), // unmarked | familiar | ok | forgotten
+    markedAt: timestamp("marked_at", { withTimezone: true }),
+    aiAnalysis: text("ai_analysis"),
+    wordId: integer("word_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("book_notes_user_book_idx").on(t.userId, t.bookId), index("book_notes_user_key_idx").on(t.userId, t.noteKey)],
+);

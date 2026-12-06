@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  experimental: { cpus: 1 }, // limit build workers on memory-constrained Pi
+  // Issue #126：Server Actions 默认 body 上限 1MB，EPUB 导入（zod 允许 14M 字符 ≈ 10MB
+  // 原文件 base64）会被框架先于 zod 拦掉；15mb 覆盖 zod 上限 + JSON 开销。
+  experimental: { cpus: 1, serverActions: { bodySizeLimit: "15mb" } }, // limit build workers on memory-constrained Pi
   async headers() {
     return [
       {

@@ -200,6 +200,47 @@ export const schemas = {
     text: z.string().min(1).max(200000),
   }),
   ingestSource: z.enum(["conversation", "guardian", "bbc", "news"]),
+  // ---------- 书架（Issue #126） ----------
+  createBook: z.object({
+    title: z.string().trim().min(1).max(300),
+    author: z.string().trim().max(200).optional(),
+    format: z.enum(["txt", "epub"]),
+    content: z.string().min(1).max(14_000_000),
+  }),
+  saveBookProgress: z.object({
+    bookId: z.number().int().positive(),
+    chapterIndex: z.number().int().min(0).max(10000),
+    paragraphIndex: z.number().int().min(0).max(500),
+    addSeconds: z.number().int().min(0).max(30),
+  }),
+  finishBook: z.number().int().positive(),
+  deleteBook: z.number().int().positive(),
+  saveBookHighlight: z.object({
+    bookId: z.number().int().positive(),
+    chapterIndex: z.number().int().min(0).max(10000),
+    paragraphIndex: z.number().int().min(0).max(500),
+    startOffset: z.number().int().min(0).max(5000),
+    endOffset: z.number().int().min(1).max(5001),
+    color: z.enum(["sun", "leaf", "ocean"]),
+  }),
+  removeBookHighlight: z.number().int().positive(),
+  saveBookNote: z.object({
+    bookId: z.number().int().positive(),
+    chapterIndex: z.number().int().min(0).max(10000),
+    paragraphIndex: z.number().int().min(0).max(500),
+    startOffset: z.number().int().min(0).max(5000),
+    endOffset: z.number().int().min(0).max(5001),
+    quote: z.string().trim().min(1).max(600),
+    noteType: z.enum(["expression", "phrase", "grammar", "long_sentence"]),
+    content: z.string().trim().max(2000),
+    tags: z.array(z.string().trim().min(1).max(24)).max(6),
+    aiAnalysis: z.string().max(4000).nullable().optional(),
+  }),
+  bookNoteFamiliarity: z.object({
+    ids: z.array(z.number().int().positive()).min(1).max(100),
+    familiarity: z.enum(["unmarked", "familiar", "ok", "forgotten"]),
+  }),
+  deleteBookNote: z.number().int().positive(),
   selfAssess: z.object({
     wordId: z.number().int().positive(),
     grade: z.enum(["familiar", "ok", "forgotten"]),
@@ -286,6 +327,11 @@ function isKnownError(e: unknown): boolean {
     msg.includes("不能拆除") ||
     msg.includes("阅读") ||
     msg.includes("文章") ||
+    msg.includes("书籍") ||
+    msg.includes("章节") ||
+    msg.includes("本书") ||
+    msg.includes("文本") ||
+    msg.includes("EPUB") ||
     msg.includes("选区") ||
     msg.includes("摘录") ||
     msg.includes("释义") ||

@@ -26,10 +26,10 @@ async function assertMigrated() {
   const tables = await db.execute(
     sql`select count(*)::int as n from information_schema.tables where table_schema = 'public'`,
   );
-  expect(tables.rows[0].n).toBe(28);
+  expect(tables.rows[0].n).toBe(33);
   const migs = await db.execute(sql`select count(*)::int as n from drizzle.__drizzle_migrations`);
-  // 迁移记录数 = 0000 + 0001 + #60 新增的 0002（权重字段）+ #10 新增的 0003（管理员验证标志）+ #24 新增的 0004（并发唯一约束）+ #22 新增的 0005（须改密标志）+ #96 新增的 0006（ECDICT 词典表）+ #98 新增的 0007（熟悉标志 known）+ #25 新增的 0008（userId 索引）+ #137 新增的 0009（AI 例句缓存表）+ #115 新增的 0010（应用令牌与采集箱）；以后新增迁移时同步改这里
-  expect(migs.rows[0].n).toBe(11);
+  // 迁移记录数 = 0000 + 0001 + #60 新增的 0002（权重字段）+ #10 新增的 0003（管理员验证标志）+ #24 新增的 0004（并发唯一约束）+ #22 新增的 0005（须改密标志）+ #96 新增的 0006（ECDICT 词典表）+ #98 新增的 0007（熟悉标志 known）+ #25 新增的 0008（userId 索引）+ #137 新增的 0009（AI 例句缓存表）+ #115 新增的 0010（应用令牌与采集箱）+ #126 新增的 0011（书籍模型 5 张表）；以后新增迁移时同步改这里
+  expect(migs.rows[0].n).toBe(12);
 }
 
 describe("并发迁移守卫（Issue #1 评审回归）", () => {
@@ -37,13 +37,13 @@ describe("并发迁移守卫（Issue #1 评审回归）", () => {
     await pool.end();
   });
 
-  it("两个并发 runMigrations() 都成功，28 张表 + 11 条迁移记录", async () => {
+  it("两个并发 runMigrations() 都成功，33 张表 + 12 条迁移记录", async () => {
     await emptyDb();
     await Promise.all([runMigrations(), runMigrations()]);
     await assertMigrated();
   });
 
-  it("两个并发 ensureSeeded() 都成功，28 张表 + 11 条迁移记录", async () => {
+  it("两个并发 ensureSeeded() 都成功，33 张表 + 12 条迁移记录", async () => {
     await emptyDb();
     await Promise.all([ensureSeeded(), ensureSeeded()]);
     await assertMigrated();

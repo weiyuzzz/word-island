@@ -39,6 +39,7 @@ app 依赖 `migrate: service_completed_successfully`。非 Docker 部署在
 | `0001_legacy_adopt` | 存量库收敛：`daily_stats` 补 `articles_read` / `reading_seconds` 两列；用户级表补 `user_id` 列（兜底）；补齐复合唯一索引；删掉会挡住多账号的旧单列唯一约束与冗余的旧自动命名外键。全部语句幂等，全新空库上空跑。没有独立快照（无 schema 变动，`0001_snapshot.json` 是 0000 快照的复本，仅改 `id` / `prevId`）。格式差异：复本是 1 空格缩进，`drizzle-kit generate` 生成的是 2 空格缩进；内容经规范 JSON 比较完全相等，功能无影响。 |
 | `0002_unique_miek` | Issue #60 高频错词权重与攻克模型：`word_progress` 新增 `weight`（double precision，默认 1）、`spell_streak`、`review_streak`、`conquered` 4 列；附带存量错词权重回填 `w = min(3.0, 1.5^(wrong_count-1))`（s / k / conquered 从 0 / false 开始，`next_review_at` 不动）。 |
 | `0006_misty_bloodscream` | Issue #96 ECDICT 全局词典查询表：新建 `dictionary_entries`（`word_key` 唯一索引，`user_id` 恒为 NULL，全局共享，不进学习词库）；数据由 `scripts/import-ecdict.ts` 一次性导入，见 `docs/dictionary.md`。 |
+| `0011_talented_cardiac` | Issue #126 书架：新建 `books`（`user_id` 为 NULL = 系统书）/ `chapters`（`paragraphs` jsonb，与 `articles` 同构）/ `book_progress`（每用户每本书一行）/ `book_highlights` / `book_notes`（与文章高亮、笔记同形，键为 book + 章节）。 |
 
 有意保留的旧库差异（不处理，无害，见 0001 头部注释）：
 
@@ -63,7 +64,7 @@ docker compose up -d --build
 docker compose ps
 docker compose exec db psql -U postgres -d app_db -c \
   "select count(*) from information_schema.tables where table_schema='public';"
-# 应为 25；再查 drizzle.__drizzle_migrations 应有 9 条记录（0000–0008）
+# 应为 33；再查 drizzle.__drizzle_migrations 应有 12 条记录（0000–0011）
 ```
 
 回滚：停掉 app，`psql -d app_db < backup-*.sql` 恢复（或恢复 pgdata 卷），
