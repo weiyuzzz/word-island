@@ -294,6 +294,9 @@ export async function getReadingToday(): Promise<ReadingToday> {
   const todayViews: DeliveryView[] = [];
   for (const slot of SLOTS) {
     const view = await ensureSlot(uid, slot, today);
+    // Issue #111：空槽是合法兜底（池子没文章时），但静默吞掉会让测试 flaky
+    // 难以定位；只记一条 warn，不改行为。
+    if (!view) console.warn(`[reading] ${slot} 槽位无可用文章，返回空槽`);
     todayViews.push(view ?? emptySlot(slot));
   }
   const historyRows = await db

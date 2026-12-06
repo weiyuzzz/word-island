@@ -56,11 +56,18 @@ const EXPECTED_TABLES = [
 ];
 
 async function seedArticles() {
+  // Issue #111：种子须保证 news 槽饿不死。4 篇时 deep 取走唯一的
+  // guardian、broad 再取走唯一的 conversation，news 主路径与降级路径同时断粮，
+  // 失败率 1/12。guardian + bbc 共 2 篇新闻源后 deep 最多取走 1 篇，
+  // news 主路径恒有候选，三槽断言确定性通过。
+  // 注意：deep“均匀随机”的前提是全部种子 vocabIndex 全空、恒走 fallback；
+  // 若日后给种子加 vocabIndex，deep 会按学习词打分选篇，均匀性不再成立。
   const rows = [
     { source: "manual", title: "The Quiet Cafe", topic: "general", level: 3, vocabIndex: {} },
     { source: "manual", title: "How Bridges Stand", topic: "science", level: 3, vocabIndex: {} },
     { source: "conversation", title: "Tea Houses of Chengdu", topic: "culture", level: 3, vocabIndex: {} },
     { source: "guardian", title: "City Gardens Grow", topic: "news", level: 3, vocabIndex: {} },
+    { source: "bbc", title: "River Markets Reopen", topic: "news", level: 3, vocabIndex: {} },
   ];
   for (const r of rows) {
     await db.insert(articles).values({
@@ -75,18 +82,21 @@ async function seedArticles() {
 
 describe("全新空库迁移验收（Issue #1）", () => {
   let testerId = 0;
+  // Issue #111：冷库/全量负载下 resetDb（迁移 + truncate 25 张表）可能超过
+  // vitest 默认的 10s hook 超时；测试本身超时是 30s（vitest.config.mts），
+  // hook 也提到 30s 对齐。
   beforeAll(async () => {
     await resetDb();
     await ensureSeeded();
     const user = await createUserAccount("freshdb", "test123456");
     testerId = user.id;
     __setUserForTest(user.id);
-  });
+  }, 30000);
 
   afterAll(async () => {
     await resetDb();
     await pool.end();
-  });
+  }, 30000);
 
   it("迁移建出 25 张表，daily_stats 含 articles_read / reading_seconds，且迁移可重复执行", async () => {
     const tables = await db.execute<{ table_name: string }>(
