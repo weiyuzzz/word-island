@@ -6,6 +6,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { dictionaryEntries, wordProgress, words } from "@/db/schema";
 import { parseEcdictCsv } from "@/lib/ecdict-csv";
+import { parseMeaning } from "@/lib/vocab/parse-meaning";
 import { importEcdictCsv } from "../../../scripts/import-ecdict";
 import { createUserAccount } from "../auth";
 import { getStats } from "../dashboard";
@@ -238,5 +239,56 @@ describe("ECDICT 词典表（Issue #96）", () => {
     );
     // 0000–0006（#96 的 0006 在内）+ #98 新增的 0007（熟悉标志 known）+ #25 新增的 0008（userId 索引）；以后新增迁移时同步改这里
     expect(migs.rows[0]?.n).toBe(9);
+  });
+
+  it("lookupWord 归一化 ECDICT 百分比 pos（Issue #143）", async () => {
+    // 自给自足：先确保夹具已入库（导入幂等，重复跑无影响）
+    await importEcdictCsv(pool, FIXTURE);
+    await db.insert(dictionaryEntries).values([
+      { word: "florp", wordKey: "florp", phonetic: "", definition: "", translation: "一种虚构的东西", pos: "n:46/v:54" },
+      { word: "zqxwv", wordKey: "zqxwv", phonetic: "", definition: "English only", translation: "", pos: "v:30/n:70" },
+      { word: "badpos", wordKey: "badpos", phonetic: "", definition: "", translation: "怪词性", pos: "xyz:60/n:40" },
+      { word: "multpos", wordKey: "multpos", phonetic: "", definition: "", translation: "n. 第一义\\nv. 第二义", pos: "n:46/v:54" },
+    ]);
+
+    // 中文翻译分支：百分比 pos 取最高占比
+    const zh = await lookupWord("florp");
+    expect(zh?.source).toBe("ecdict");
+    expect(zh?.pos).toBe("v.");
+    expect(zh?.meaning).toBe("一种虚构的东西");
+
+    // 英文释义分支：同样归一化
+    const en = await lookupWord("zqxwv");
+    expect(en?.source).toBe("ecdict");
+    expect(en?.meaningLang).toBe("en");
+    expect(en?.pos).toBe("n.");
+
+    // 胜出词性不在白名单：原样透传，不丢内容
+    const bad = await lookupWord("badpos");
+    expect(bad?.source).toBe("ecdict");
+    expect(bad?.pos).toBe("xyz:60/n:40");
+
+    // 多行释义路径不受影响：分行词性仍是段首标记
+    const multi = await lookupWord("multpos");
+    expect(multi?.source).toBe("ecdict");
+    expect(multi?.pos).toBe("v.");
+    expect(parseMeaning(multi!.meaning)).toEqual([
+      { pos: "n.", meaning: "第一义" },
+      { pos: "v.", meaning: "第二义" },
+    ]);
+
+    // 用户词库 pos 不动
+    await addToReadingVocab({ word: "myword", meaning: "我的词", pos: "n:46/v:54" });
+    const vocab = await lookupWord("myword");
+    expect(vocab?.source).toBe("vocab");
+    expect(vocab?.pos).toBe("n:46/v:54");
+
+    // 内置词库 pos 不动
+    await db
+      .delete(words)
+      .where(and(eq(words.userId, testerId), eq(words.wordKey, "abandon")));
+    const builtin = await lookupWord("abandon");
+    expect(builtin?.source).toBe("builtin");
+    expect(builtin?.pos).toBe("v.");
   });
 });

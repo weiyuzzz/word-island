@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasMeaning, joinMeaning, parseMeaning } from "../parse-meaning";
+import { hasMeaning, joinMeaning, normalizeEcdictPos, parseMeaning } from "../parse-meaning";
 
 /** Issue #112：释义解析（纯函数，不碰数据库） */
 describe("parseMeaning / joinMeaning（Issue #112）", () => {
@@ -136,5 +136,53 @@ describe("parseMeaning 词卡场景（Issue #118）", () => {
       { pos: "n.", meaning: "" },
       { pos: "vt.", meaning: "陪伴" },
     ]);
+  });
+});
+
+/** Issue #143：ECDICT pos 百分比格式归一化（纯函数，不碰数据库） */
+describe("normalizeEcdictPos（Issue #143）", () => {
+  it("取占比最高的词性，转成带点号的展示形式", () => {
+    expect(normalizeEcdictPos("n:46/v:54")).toBe("v.");
+    expect(normalizeEcdictPos("v:70/n:30")).toBe("v.");
+    expect(normalizeEcdictPos("adj:80/n:20")).toBe("adj.");
+    expect(normalizeEcdictPos("n:100")).toBe("n.");
+    expect(normalizeEcdictPos("vt:10/vi:90")).toBe("vi.");
+  });
+
+  it("并列取第一个；小数占比也认", () => {
+    expect(normalizeEcdictPos("n:50/v:50")).toBe("n.");
+    expect(normalizeEcdictPos("n:46.5/v:53.5")).toBe("v.");
+  });
+
+  it("非百分比格式原样返回", () => {
+    expect(normalizeEcdictPos("n.")).toBe("n.");
+    expect(normalizeEcdictPos("n")).toBe("n");
+    expect(normalizeEcdictPos("")).toBe("");
+    expect(normalizeEcdictPos("noun")).toBe("noun");
+  });
+
+  it("胜出词性不在白名单时原样返回，不丢内容", () => {
+    expect(normalizeEcdictPos("xyz:60/n:40")).toBe("xyz:60/n:40");
+    expect(normalizeEcdictPos("xyz:100")).toBe("xyz:100");
+  });
+
+  it("格式残缺原样返回", () => {
+    expect(normalizeEcdictPos("n:abc/v:54")).toBe("n:abc/v:54");
+    expect(normalizeEcdictPos("n:46/")).toBe("n:46/");
+    expect(normalizeEcdictPos("n:46/v")).toBe("n:46/v");
+    expect(normalizeEcdictPos("n:46/v:54/")).toBe("n:46/v:54/");
+  });
+
+  it("大写词性归一化为小写展示形式", () => {
+    expect(normalizeEcdictPos("N:60/V:40")).toBe("n.");
+  });
+
+  it("只校验胜出词性：非白名单词性占比低时仍归一化（评审补漏）", () => {
+    expect(normalizeEcdictPos("xyz:10/n:90")).toBe("n.");
+  });
+
+  it("含空格 / 百分号的变体原样返回（评审补漏）", () => {
+    expect(normalizeEcdictPos("n:46 /v:54")).toBe("n:46 /v:54");
+    expect(normalizeEcdictPos("n:46%/v:54%")).toBe("n:46%/v:54%");
   });
 });
