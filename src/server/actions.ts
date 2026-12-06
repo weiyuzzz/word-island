@@ -9,6 +9,16 @@ import { getRaidDetail, resolveRaidWave } from "./island-raid";
 import { createSession, finishSession, restoreKnownWord, selfAssess, setFamiliarity, submitAnswer } from "./study";
 import { claimTask } from "./tasks";
 import { addWord, createDeck, deleteDeck, deleteWord, exportDeck, findCrossDeckDuplicates, getWords, importWords, listDecks, matchPastedWords, restoreBuiltinDeck, shareDeck, updateWord } from "./vocab";
+import {
+  addInboxWords,
+  addToInbox,
+  ignoreInboxWords,
+  listAppDevices,
+  listInbox,
+  markInboxImported,
+  revokeAppDevice,
+  updateInboxWord,
+} from "./inbox";
 import { exportProgress, importProgress } from "./backup";
 import { generateExamples, pregenerateBuiltinExamples } from "./examples";
 import {
@@ -255,6 +265,53 @@ export async function exportDeckAction(deckId: number, format: ImportFormat) {
   const parsed = schemas.exportDeck.safeParse({ deckId, format });
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
   return run(() => exportDeck(parsed.data.deckId, parsed.data.format));
+}
+
+// ---------- 采集箱 / 应用令牌（Issue #115） ----------
+
+export async function listInboxAction() {
+  return run(() => listInbox());
+}
+
+export async function addInboxWordsAction(words: string[], source?: string) {
+  const parsed = schemas.addInboxWords.safeParse({ words, source });
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => addInboxWords(parsed.data.words, parsed.data.source ?? "网页"));
+}
+
+export async function updateInboxWordAction(id: number, word: string) {
+  const parsed = schemas.updateInboxWord.safeParse({ id, word });
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => updateInboxWord(parsed.data.id, parsed.data.word));
+}
+
+export async function ignoreInboxWordsAction(ids: number[]) {
+  const parsed = schemas.inboxIds.safeParse({ ids });
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => ignoreInboxWords(parsed.data.ids));
+}
+
+export async function markInboxImportedAction(ids: number[]) {
+  const parsed = schemas.inboxIds.safeParse({ ids });
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => markInboxImported(parsed.data.ids));
+}
+
+/** 书屿划词收进采集箱（#118 遗留）：只传词，释义在导入时匹配 */
+export async function addToInboxAction(input: { word: string }) {
+  const parsed = schemas.addToInbox.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => addToInbox(parsed.data.word));
+}
+
+export async function listAppDevicesAction() {
+  return run(() => listAppDevices());
+}
+
+export async function revokeAppDeviceAction(id: number) {
+  const parsed = schemas.revokeAppDevice.safeParse(id);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => revokeAppDevice(parsed.data));
 }
 
 export async function shareDeckAction(deckId: number) {

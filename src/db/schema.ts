@@ -553,3 +553,48 @@ export const articleNotes = pgTable(
   },
   (t) => [index("article_notes_user_idx").on(t.userId), index("article_notes_user_key_idx").on(t.userId, t.noteKey)],
 );
+
+// ---------- Word Collector 联动（Issue #115）：应用令牌与采集箱 ----------
+
+/**
+ * 应用令牌（Issue #115）：Collect 桌面应用登录后签发的同步凭证。
+ * - 服务端只存 token 的 sha256 hex，原始 token 只在签发时返回一次；
+ * - 一台设备一个令牌，撤销一台不影响其他台；每账号最多 5 台活跃设备；
+ * - 有效期 90 天，lastUsedAt 每次验 token 时刷新。
+ */
+export const appTokens = pgTable(
+  "app_tokens",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    deviceName: text("device_name").notNull().default(""),
+    deviceOs: text("device_os").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [index("app_tokens_user_idx").on(t.userId)],
+);
+
+/**
+ * 采集箱（Issue #115）：Collect 划词 / 网页手动添加 / 书屿划词收进来的词，
+ * 在这里审核后批量导入词库。采集时不去重（同一词采两次就是两行），
+ * 因此不建 word 唯一约束；去重只在导入词库时做（matchPastedWords）。
+ * status：pending 待处理 / imported 已导入 / ignored 已忽略（忽略不记黑名单）。
+ */
+export const inboxWords = pgTable(
+  "inbox_words",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull(),
+    word: text("word").notNull(),
+    wordKey: text("word_key").notNull(),
+    source: text("source").notNull().default(""),
+    status: text("status").notNull().default("pending"), // pending | imported | ignored
+    capturedAt: timestamp("captured_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("inbox_words_user_status_created_idx").on(t.userId, t.status, t.createdAt)],
+);

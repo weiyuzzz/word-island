@@ -1,6 +1,7 @@
 import { db } from "@/db";
 import {
   achievements,
+  appTokens,
   articleDeliveries,
   articleHighlights,
   articleNotes,
@@ -8,6 +9,7 @@ import {
   dailyStats,
   decks,
   explorations,
+  inboxWords,
   inventory,
   islandRaids,
   players,
@@ -56,6 +58,9 @@ const USER_OWNED_TABLES = [
   articleHighlights,
   articleNotes,
   islandRaids,
+  // Issue #115：应用令牌与采集箱词随账号删除一起清理；首注册接管遗留数据也覆盖
+  appTokens,
+  inboxWords,
 ] as const;
 
 function validateCredentials(username: string, password: string) {
@@ -145,6 +150,36 @@ export async function createUserAccount(
 }
 
 /**
+ * 账号密码校验（Issue #115 从 loginUser 抽出，供应用令牌签发复用）：
+ * 限流 → 查用户 → 验密码（不存在的用户跑 dummy scrypt 抹平时序）→
+ * 成功清零失败计数。错误文案与 loginUser 完全一致（“用户名或密码错误”，
+ * 不泄露用户是否存在）；本函数不建会话，调用方自行决定建会话还是签令牌。
+ * 限流细节见 loginUser 上方的 #9 注释。
+ */
+export async function verifyUserCredentials(
+  username: string,
+  password: string,
+  opts: { ip?: string } = {},
+): Promise<{ id: number; username: string; role: string; mustChangePassword: boolean }> {
+  const name = username.trim();
+  checkLoginRateLimit(name, opts.ip);
+  const [user] = await db.select().from(users).where(eq(users.username, name));
+  if (!user) {
+    // Issue #146：不存在的用户也跑一次 dummy scrypt，与正常校验同等耗时，
+    // 避免时序泄露用户名是否存在；错误文案与存在用户一致。
+    runDummyPasswordCheck(password);
+    recordLoginFailure(name, opts.ip);
+    throw new Error("用户名或密码错误");
+  }
+  if (!verifyPassword(password, user.passwordHash)) {
+    recordLoginFailure(name, opts.ip);
+    throw new Error("用户名或密码错误");
+  }
+  resetLoginFailures(name, opts.ip);
+  return { id: user.id, username: user.username, role: user.role, mustChangePassword: user.mustChangePassword };
+}
+
+/**
  * 登录（#9 限流）：
  * - 先查限流再验密码：同一用户名 15 分钟内连续失败 5 次（或同一 IP 连续
  *   失败 20 次）后直接抛限流错误（429，见 rate-limit.ts 的阈值注释），
@@ -162,23 +197,9 @@ export async function loginUser(
   opts: { ip?: string } = {},
 ): Promise<{ id: number; username: string; role: string; mustChangePassword: boolean }> {
   await ensureSeeded();
-  const name = username.trim();
-  checkLoginRateLimit(name, opts.ip);
-  const [user] = await db.select().from(users).where(eq(users.username, name));
-  if (!user) {
-    // Issue #146：不存在的用户也跑一次 dummy scrypt，与正常校验同等耗时，
-    // 避免时序泄露用户名是否存在；错误文案与存在用户一致。
-    runDummyPasswordCheck(password);
-    recordLoginFailure(name, opts.ip);
-    throw new Error("用户名或密码错误");
-  }
-  if (!verifyPassword(password, user.passwordHash)) {
-    recordLoginFailure(name, opts.ip);
-    throw new Error("用户名或密码错误");
-  }
-  resetLoginFailures(name, opts.ip);
+  const user = await verifyUserCredentials(username, password, opts);
   await createSession(user.id);
-  return { id: user.id, username: user.username, role: user.role, mustChangePassword: user.mustChangePassword };
+  return user;
 }
 
 export async function registerAndLogin(username: string, password: string): Promise<{ id: number; username: string; role: string; mustChangePassword: boolean }> {

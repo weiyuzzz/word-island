@@ -7,7 +7,7 @@ import { pool } from "./index";
  * 以 Drizzle migrations（drizzle/ 目录）为唯一事实源，把数据库结构迁移到
  * src/db/schema.ts 对应的最新版本。
  *
- * - 全新空库：按顺序执行 drizzle/meta/_journal.json 中的全部迁移，建出 26 张表。
+ * - 全新空库：按顺序执行 drizzle/meta/_journal.json 中的全部迁移，建出 28 张表。
  * - 存量库（旧版 ensureSeeded() 手写 DDL 建的库）：0000 基线迁移是幂等的
  *   （建表 / 建索引语句均带 IF NOT EXISTS），已存在的表会被跳过，
  *   随后 0001 收敛迁移补齐缺失的表与列（见 drizzle/0001_*.sql 头部注释）。

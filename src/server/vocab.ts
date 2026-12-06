@@ -268,7 +268,7 @@ export async function importWords(input: ImportInput): Promise<ImportResult> {
   const uid = await currentUserId();
   const parsed = parseImport(input.text, input.format);
   if (parsed.items.length === 0 && parsed.issues.length > 0 && !input.deckId && !input.newDeckName) {
-    return { deckId: 0, deckName: "", imported: 0, duplicates: 0, duplicatesInFile: parsed.duplicatesInFile, crossDeckDuplicates: 0, errors: parsed.issues };
+    return { deckId: 0, deckName: "", imported: 0, duplicates: 0, duplicatesInFile: parsed.duplicatesInFile, crossDeckDuplicates: 0, errors: parsed.issues, importedWords: [], alreadyInVocabWords: [] };
   }
   return db.transaction(async (tx) => {
     let deckId = input.deckId;
@@ -287,11 +287,15 @@ export async function importWords(input: ImportInput): Promise<ImportResult> {
     const existing = await tx.select({ key: words.wordKey }).from(words).where(eq(words.deckId, deckId));
     const existingKeys = new Set(existing.map((e) => e.key));
     let duplicates = 0;
+    // 已在目标词库而跳过的 key（Issue #115 M1）：词已在词库中，
+    // 采集箱标记 imported 时同样算“已处理”，见 alreadyInVocabWords。
+    const duplicateKeys = new Set<string>();
     const toInsert = [];
     for (const item of parsed.items) {
       const key = normalizeWord(item.word);
       if (existingKeys.has(key)) {
         duplicates++;
+        duplicateKeys.add(key);
         continue;
       }
       existingKeys.add(key);
@@ -303,23 +307,31 @@ export async function importWords(input: ImportInput): Promise<ImportResult> {
     // 跨词库查重：统计本次导入的词里，有多少已在用户的其他词库出现过（不跳过，仅提示）
     let crossDeckDuplicates = 0;
     const insertKeys = [...new Set(toInsert.map((w) => w.wordKey))];
+    // 已在其他词库的 key（Issue #115 M1）：与目标词库重复的一并进
+    // alreadyInVocabWords，采集箱按 importedWords ∪ alreadyInVocabWords 标记。
+    const crossKeys: string[] = [];
     if (insertKeys.length > 0) {
       const crossRows = await tx
         .selectDistinct({ key: words.wordKey })
         .from(words)
         .where(and(eq(words.userId, uid), ne(words.deckId, deckId), inArray(words.wordKey, insertKeys)));
       crossDeckDuplicates = crossRows.length;
+      crossKeys.push(...crossRows.map((r) => r.key));
     }
     // 后台预取本次导入单词的发音（不阻塞返回；漏拉的会在播放时按需补拉）
     prefetchAudioInBackground(toInsert.map((w) => w.word));
     return {
       deckId,
       deckName,
-      imported: toInsert.length,
+      // N1（re-review）：计数与标记同源——imported 取 insertKeys.length，
+      // 与 importedWords 是同一集合，不再依赖 toInsert 内部去重的不变量。
+      imported: insertKeys.length,
       duplicates,
       duplicatesInFile: parsed.duplicatesInFile,
       crossDeckDuplicates,
       errors: parsed.issues.slice(0, 50),
+      importedWords: insertKeys,
+      alreadyInVocabWords: [...new Set([...duplicateKeys, ...crossKeys])],
     };
   });
 }
