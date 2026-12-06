@@ -3,6 +3,7 @@ import { articleNotes, decks, dictionaryEntries, wordProgress, words } from "@/d
 import { and, asc, desc, eq, gt, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { BUILTIN_DECKS, rowToWord } from "@/data/vocabulary";
 import { parseImport, toCsv, toJson, type ImportFormat, type WordInput } from "@/lib/vocab/parse";
+import { normalizeEcdictPos } from "@/lib/vocab/parse-meaning";
 import { parsePastedWords } from "@/lib/vocab/paste";
 import { lemmatize } from "@/lib/reading/text";
 import type { CrossDeckDuplicate, DeckSummary, ImportResult, MatchedWord, PasteMatchResult, WordStatus, WordView } from "@/lib/types";
@@ -449,10 +450,11 @@ export async function matchPastedWords(deckId: number | null, text: string): Pro
     const ecdict = ecdictByKey.get(w) ?? ecdictByKey.get(lemma);
     if (ecdict?.translation) {
       // ECDICT 表没有例句字段，example 留空由用户补
+      // ECDICT pos 是百分比格式（如 n:46/v:54），归一化后才进复核页与词库（Issue #158）
       matched.push({
         word: ecdict.word,
         phonetic: ecdict.phonetic,
-        pos: ecdict.pos,
+        pos: normalizeEcdictPos(ecdict.pos),
         meaning: ecdict.translation,
         example: "",
         translation: "",
