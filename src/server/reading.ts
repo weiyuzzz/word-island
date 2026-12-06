@@ -7,6 +7,8 @@ import { lemmatize, noteKeyFor, type NoteType } from "@/lib/reading/text";
 import { dateKey, normalizeWord, shiftDateKey, shuffle } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
 import { analyzeSentence } from "./ai";
+import { getCachedExamples } from "./examples";
+import type { WordExample } from "@/lib/types";
 import { checkAiDailyQuota, refundAiDailyQuota } from "./rate-limit";
 import { bumpDaily, ensureSeeded, lockPlayer, snapshot } from "./player";
 import { currentUserId } from "./session";
@@ -683,11 +685,15 @@ export interface LookupResult {
   source?: "vocab" | "builtin" | "ecdict" | "api";
   status?: string;
   proficiency?: number;
+  /** 用户自己词条里的例句（Issue #137；仅 inVocab 且 example 非空时有值） */
+  userExample?: { en: string; zh: string } | null;
+  /** AI 例句全局缓存（Issue #137）：该词已生成的两句，无则 [] */
+  examples?: WordExample[];
 }
 
 async function lookupInUserVocab(uid: number, key: string, lemma: string) {
   const [row] = await db
-    .select({ id: words.id, word: words.word, phonetic: words.phonetic, pos: words.pos, meaning: words.meaning, status: wordProgress.status, proficiency: wordProgress.proficiency })
+    .select({ id: words.id, word: words.word, phonetic: words.phonetic, pos: words.pos, meaning: words.meaning, example: words.example, translation: words.translation, status: wordProgress.status, proficiency: wordProgress.proficiency })
     .from(words)
     .leftJoin(wordProgress, eq(wordProgress.wordId, words.id))
     .where(and(eq(words.userId, uid), or(eq(words.wordKey, key), eq(words.wordKey, lemma))!))
@@ -747,22 +753,32 @@ export async function lookupWord(word: string): Promise<LookupResult | null> {
   if (!key || key.length > 48) return null;
   const lemma = lemmatize(word);
   const mine = await lookupInUserVocab(uid, key, lemma);
+  let base: Omit<LookupResult, "examples" | "userExample"> | null = null;
+  let userExample: { en: string; zh: string } | null = null;
   if (mine) {
-    return { word: mine.word, phonetic: mine.phonetic, pos: mine.pos, meaning: mine.meaning, meaningLang: "zh", inVocab: true, source: "vocab", status: mine.status ?? "new", proficiency: mine.proficiency ?? 0 };
+    base = { word: mine.word, phonetic: mine.phonetic, pos: mine.pos, meaning: mine.meaning, meaningLang: "zh", inVocab: true, source: "vocab", status: mine.status ?? "new", proficiency: mine.proficiency ?? 0 };
+    if (mine.example.trim()) userExample = { en: mine.example, zh: mine.translation ?? "" };
+  } else {
+    const builtin = lookupInBuiltin(key, lemma);
+    if (builtin) base = { ...builtin, inVocab: false, source: "builtin" };
+    else {
+      const ecdict = await lookupInEcdict(key, lemma);
+      if (ecdict?.translation) {
+        base = { word: ecdict.word, phonetic: ecdict.phonetic, pos: ecdict.pos, meaning: ecdict.translation, meaningLang: "zh", inVocab: false, source: "ecdict" };
+      } else if (ecdict?.definition) {
+        // ECDICT 有英文释义、无中文翻译时，用英文释义，仍优先于在线 API
+        base = { word: ecdict.word, phonetic: ecdict.phonetic, pos: ecdict.pos, meaning: ecdict.definition, meaningLang: "en", inVocab: false, source: "ecdict" };
+      } else {
+        const dict = await lookupInDictionaryApi(key);
+        if (dict) base = { word: key, phonetic: dict.phonetic, pos: dict.pos, meaning: dict.meaning, meaningLang: "en", inVocab: false, source: "api" };
+      }
+    }
   }
-  const builtin = lookupInBuiltin(key, lemma);
-  if (builtin) return { ...builtin, inVocab: false, source: "builtin" };
-  const ecdict = await lookupInEcdict(key, lemma);
-  if (ecdict?.translation) {
-    return { word: ecdict.word, phonetic: ecdict.phonetic, pos: ecdict.pos, meaning: ecdict.translation, meaningLang: "zh", inVocab: false, source: "ecdict" };
-  }
-  if (ecdict?.definition) {
-    // ECDICT 有英文释义、无中文翻译时，用英文释义，仍优先于在线 API
-    return { word: ecdict.word, phonetic: ecdict.phonetic, pos: ecdict.pos, meaning: ecdict.definition, meaningLang: "en", inVocab: false, source: "ecdict" };
-  }
-  const dict = await lookupInDictionaryApi(key);
-  if (dict) return { word: key, phonetic: dict.phonetic, pos: dict.pos, meaning: dict.meaning, meaningLang: "en", inVocab: false, source: "api" };
-  return null;
+  if (!base) return null;
+  // AI 例句全局缓存（Issue #137）：与用户自改例句去重后一起返回
+  const cached = (await getCachedExamples(word)) ?? [];
+  const examples = userExample ? cached.filter((e) => e.en.trim() !== userExample!.en.trim()) : cached;
+  return { ...base, userExample, examples };
 }
 
 /** 阅读拾词：收进专属词库「拾词」（difficulty 3，直接进 SRS 队列） */

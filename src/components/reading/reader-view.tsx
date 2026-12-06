@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, Eraser, Highlighter, NotebookPen, Plus, Sparkles, Volume2, X } from "lucide-react";
 import { Button, FamiliarityTag, Modal, Pill, SpeakButton, speak, useToast } from "@/components/ui";
+import { ExampleSentences } from "@/components/vocab/example-sentences";
 import { cn, normalizeWord } from "@/lib/utils";
 import { parseMeaning } from "@/lib/vocab/parse-meaning";
 import { NOTE_TYPE_LABEL, baseWord, looksLikeLongSentence, tokenizeParagraph, type NoteType } from "@/lib/reading/text";
@@ -543,6 +544,19 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
                 <span className="text-slate-400">词典里没查到，可以在下方手动录入</span>
               )}
             </div>
+            {/* 例句（Issue #137）：用户自改例句 + AI 例句缓存，共用展示组件 */}
+            {wordPopover.data && (
+              <div className="mt-2 space-y-2">
+                {wordPopover.data.userExample && (
+                  <div className="rounded-2xl bg-slate-50 p-3 text-sm leading-relaxed">
+                    <span className="mb-1 inline-block rounded-lg bg-leaf-50 px-1.5 py-0.5 text-[11px] font-medium text-leaf-600">我的例句</span>
+                    <p className="text-slate-700">{wordPopover.data.userExample.en}</p>
+                    {wordPopover.data.userExample.zh && <p className="mt-0.5 text-slate-500">{wordPopover.data.userExample.zh}</p>}
+                  </div>
+                )}
+                <ExampleSentences examples={wordPopover.data.examples ?? []} />
+              </div>
+            )}
             <div className="mt-3 flex items-center justify-between">
               {wordPopover.data?.inVocab ? (
                 <Pill tone="leaf">已在词库 · {wordPopover.data.status === "mastered" ? "已掌握" : wordPopover.data.status === "new" ? "未学" : "学习中"}</Pill>
