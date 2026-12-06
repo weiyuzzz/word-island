@@ -198,14 +198,14 @@ sudo -u postgres pg_restore -d app_db_restore_drill backups/app_db-daily-YYYYMMD
 # compose 部署：备份文件在宿主机，用 stdin 传进容器
 # docker compose exec -T db pg_restore -U postgres -d app_db_restore_drill < backups/app_db-daily-YYYYMMDD-HHMMSS.dump
 
-# 3. 核对：表 25 个，迁移记录 9 条（0000–0008）
+# 3. 核对：表 26 个，迁移记录 10 条（0000–0009）
 sudo -u postgres psql -d app_db_restore_drill -c \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';"
-# 应为 25
+# 应为 26
 sudo -u postgres psql -d app_db_restore_drill -c "SELECT count(*) FROM drizzle.__drizzle_migrations;"
-# 应为 9
+# 应为 10
 sudo -u postgres psql -d app_db_restore_drill -c "SELECT hash FROM drizzle.__drizzle_migrations;"
-# 应列出 9 条 hash，与 drizzle/meta/_journal.json 里的 9 条迁移
+# 应列出 10 条 hash，与 drizzle/meta/_journal.json 里的 10 条迁移
 # 按集合一致即可，不按顺序比对：__drizzle_migrations.created_at 取的
 # 是 journal 的 when，而 0002 的 when（1796103481820）晚于 0003
 # （1796027854547），ORDER BY created_at 会把 0002/0003 对调，

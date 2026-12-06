@@ -56,6 +56,7 @@ function word(id: number, deckId: number, text: string): WordView {
     wrongCount: 0,
     nextReviewAt: null,
     lastReviewedAt: null,
+    cachedExamples: [],
   };
 }
 
@@ -76,7 +77,7 @@ describe("VocabManager 词库切换竞态（Issue #16）", () => {
 
     render(
       <ToastProvider>
-        <VocabManager initialDecks={[deck(1, "词库A"), deck(2, "词库B")]} initialDeckId={1} initialAudioStats={{ total: 0, cached: 0 }} />
+        <VocabManager initialDecks={[deck(1, "词库A"), deck(2, "词库B")]} initialDeckId={1} initialAudioStats={{ total: 0, cached: 0 }} aiEnabled={false} />
       </ToastProvider>,
     );
 

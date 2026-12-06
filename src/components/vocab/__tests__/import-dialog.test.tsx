@@ -25,7 +25,7 @@ const HINT_TEXT =
 function renderDialog() {
   render(
     <ToastProvider>
-      <ImportDialog open onClose={() => {}} decks={[]} defaultDeckId={null} onDone={() => {}} />
+      <ImportDialog open onClose={() => {}} decks={[]} defaultDeckId={null} aiEnabled={false} onDone={() => {}} />
     </ToastProvider>,
   );
   // placeholder 含换行，Testing Library 会把节点文本的空白归一化，
