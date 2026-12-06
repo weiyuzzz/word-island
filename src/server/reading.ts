@@ -801,35 +801,63 @@ export async function addToReadingVocab(input: {
   const meaning = input.meaning.trim();
   if (!word || word.length > 64) throw new Error("请输入单词");
   if (!meaning) throw new Error("请先填写释义（词卡里查不到的词需要手动补一下）");
-  let [deck] = await db.select().from(decks).where(and(eq(decks.userId, uid), eq(decks.slug, "reading-picks")));
-  if (!deck) {
-    [deck] = await db
-      .insert(decks)
-      .values({ userId: uid, slug: "reading-picks", name: "拾词", description: "书屿阅读中划词收藏的生词", kind: "custom", color: "sand" })
-      .returning();
-  }
-  const [existing] = await db
-    .select({ id: words.id })
-    .from(words)
-    .where(and(eq(words.deckId, deck.id), eq(words.wordKey, normalizeWord(word))));
-  if (existing) return { wordId: existing.id, deckId: deck.id };
-  const [row] = await db
-    .insert(words)
-    .values({
-      userId: uid,
-      deckId: deck.id,
-      word: word,
-      wordKey: normalizeWord(word),
-      phonetic: input.phonetic?.trim().slice(0, 128) ?? "",
-      pos: input.pos?.trim().slice(0, 32) ?? "",
-      meaning: meaning.slice(0, 256),
-      example: input.example?.trim().slice(0, 512) ?? "",
-      translation: input.translation?.trim().slice(0, 512) ?? "",
-      difficulty: 3,
-    })
-    .returning({ id: words.id });
-  prefetchAudioInBackground([word]);
-  return { wordId: row.id, deckId: deck.id };
+  // Issue #150：整函数包进事务，两处插入都用 onConflictDoNothing + 重查。
+  // 并发收同一词时，失败方静默拿到已存在的那行，不再撞唯一索引报错。
+  // （Postgres 的 ON CONFLICT DO NOTHING 会等冲突中的并发插入提交/回滚后
+  // 再决定，READ COMMITTED 下重查一定能看到已提交的行。）
+  const wordKey = normalizeWord(word);
+  let inserted = false;
+  const result = await db.transaction(async (tx) => {
+    let [deck] = await tx
+      .select()
+      .from(decks)
+      .where(and(eq(decks.userId, uid), eq(decks.slug, "reading-picks")));
+    if (!deck) {
+      await tx
+        .insert(decks)
+        .values({ userId: uid, slug: "reading-picks", name: "拾词", description: "书屿阅读中划词收藏的生词", kind: "custom", color: "sand" })
+        .onConflictDoNothing({ target: [decks.userId, decks.slug] });
+      [deck] = await tx
+        .select()
+        .from(decks)
+        .where(and(eq(decks.userId, uid), eq(decks.slug, "reading-picks")));
+      if (!deck) throw new Error("创建拾词词库失败"); // 理论上不可达：onConflict 后重查必见行，防御性
+    }
+    const [existing] = await tx
+      .select({ id: words.id })
+      .from(words)
+      .where(and(eq(words.deckId, deck.id), eq(words.wordKey, wordKey)));
+    if (existing) return { wordId: existing.id, deckId: deck.id };
+    const [row] = await tx
+      .insert(words)
+      .values({
+        userId: uid,
+        deckId: deck.id,
+        word: word,
+        wordKey: wordKey,
+        phonetic: input.phonetic?.trim().slice(0, 128) ?? "",
+        pos: input.pos?.trim().slice(0, 32) ?? "",
+        meaning: meaning.slice(0, 256),
+        example: input.example?.trim().slice(0, 512) ?? "",
+        translation: input.translation?.trim().slice(0, 512) ?? "",
+        difficulty: 3,
+      })
+      .onConflictDoNothing({ target: [words.deckId, words.wordKey] })
+      .returning({ id: words.id });
+    if (row) {
+      inserted = true;
+      return { wordId: row.id, deckId: deck.id };
+    }
+    // 并发方先插了：重查返回已存在的那行
+    const [won] = await tx
+      .select({ id: words.id })
+      .from(words)
+      .where(and(eq(words.deckId, deck.id), eq(words.wordKey, wordKey)));
+    if (!won) throw new Error("收进拾词失败"); // 理论上不可达：onConflict 后重查必见行，防御性
+    return { wordId: won.id, deckId: deck.id };
+  });
+  if (inserted) prefetchAudioInBackground([word]);
+  return result;
 }
 
 // ---------- AI 句子解析 ----------
