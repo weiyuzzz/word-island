@@ -22,7 +22,9 @@ export const schemas = {
   }),
   answer: z.object({
     sessionId: z.number().int().positive(),
-    index: z.number().int().min(0).max(99),
+    // Issue #147：答题 index 上限须与 SESSION_SIZE_MAX=200 对齐（200 题 → index 0..199），
+    // 旧 max(99) 会让 101–200 题的会话从第 101 题起被 zod 以“参数校验失败”拒绝
+    index: z.number().int().min(0).max(199),
     answer: z.string().trim().min(1).max(128),
     responseMs: z.number().int().min(0).max(600000),
     usedHint: z.boolean(),
