@@ -401,13 +401,13 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
   const pct = Math.round(((currentParagraph + 1) / paragraphs.length) * 100);
 
   return (
-    <div className="mx-auto max-w-3xl" onMouseUp={captureSelection} onTouchEnd={captureSelection}>
+    <div className="mx-auto max-w-[65ch]" onMouseUp={captureSelection} onTouchEnd={captureSelection}>
       {/* 头部 */}
       <div className="mb-6">
         <Link href="/reading" className="inline-flex items-center gap-1 text-sm text-slate-500 transition hover:text-ocean-600">
           <ArrowLeft className="h-4 w-4" /> 书屿
         </Link>
-        <h1 className="mt-3 text-2xl font-bold leading-snug tracking-tight">{article.title}</h1>
+        <h1 className="mt-3 text-[32px] font-bold leading-[1.2] tracking-[-0.01em]">{article.title}</h1>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <Pill tone="ocean">{SOURCE_NAME[article.source] ?? article.source}</Pill>
           <Pill tone="slate">{article.topic}</Pill>
@@ -429,7 +429,7 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
       </div>
 
       {/* 正文 */}
-      <article className="space-y-5 text-[17px] leading-[1.95] text-ink">
+      <article className="space-y-[27px] text-[18px] leading-[1.7] text-ink">
         {paragraphs.map((_, i) => (
           <p
             key={i}
