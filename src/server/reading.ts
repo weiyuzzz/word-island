@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { articleDeliveries, articleHighlights, articleNotes, articles, decks, dictionaryEntries, players, words, wordProgress } from "@/db/schema";
-import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { levelFromXp } from "@/lib/game/economy";
 import { BUILTIN_DECKS } from "@/data/vocabulary";
 import { lemmatize, noteKeyFor, type NoteType } from "@/lib/reading/text";
@@ -124,32 +124,52 @@ interface CandidateRow {
 /**
  * 候选文章池上限（Issue #25，取值见 Issue #104）：loadCandidates 原先无 limit，
  * 全表扫描后内存过滤；articles 是全局共享池（无 userId 列），按用户过滤不适用，
- * 改为按 id 倒序取最近 N 篇兜底。当前池子很小（几十篇），200 是宽松上限，只防
+ * 改为取最近 N 篇兜底。当前池子很小（几十篇），200 是宽松上限，只防
  * 未来池子膨胀后无界扫描；三槽位生成器各自再做内存筛选。取值依据：#46 实测
  * 100k 篇时 LIMIT 200 为 1.69ms（无 LIMIT 时 464ms）；Perez 2026-12-05 定为 200。
+ *
+ * 池子超 200 后的饿死问题（Issue #156）：只取最新 200 篇时，旧文章永远进不了
+ * 候选集。改为“最新 100 + 随机 100”：最新半区保证新文章优先（news 槽取最新
+ * 新闻的行为不变），随机半区让每篇旧文章每次调用都有机会被抽中；池子 ≤ 200
+ * 时两半区合起来就是全池，与旧行为完全一致。总行数仍 ≤ 200。
  */
 export const LOAD_CANDIDATES_LIMIT = 200;
+/** 候选集里的最新半区行数（Issue #156）：其余名额由随机半区补足 */
+export const LOAD_CANDIDATES_RECENT_LIMIT = 100;
 
-async function loadCandidates(excludeIds: number[], onlyNews: boolean): Promise<CandidateRow[]> {
+/** 仅供测试导出：候选文章池查询 */
+export async function loadCandidates(excludeIds: number[], onlyNews: boolean): Promise<CandidateRow[]> {
   const notExpired = or(isNull(articles.expiresAt), sql`${articles.expiresAt} > now()`);
-  const conds = [notExpired!];
-  if (onlyNews) conds.push(inArray(articles.source, ["guardian", "bbc"]));
-  if (excludeIds.length > 0) conds.push(notInArray(articles.id, excludeIds));
-  return db
-    .select({
-      id: articles.id,
-      title: articles.title,
-      author: articles.author,
-      source: articles.source,
-      topic: articles.topic,
-      wordCount: articles.wordCount,
-      level: articles.level,
-      vocabIndex: articles.vocabIndex,
-    })
-    .from(articles)
-    .where(and(...conds))
-    .orderBy(desc(articles.id))
-    .limit(LOAD_CANDIDATES_LIMIT);
+  const baseConds = [notExpired!];
+  if (onlyNews) baseConds.push(inArray(articles.source, ["guardian", "bbc"]));
+  if (excludeIds.length > 0) baseConds.push(notInArray(articles.id, excludeIds));
+  const selectCandidates = (extraConds: SQL[]) =>
+    db
+      .select({
+        id: articles.id,
+        title: articles.title,
+        author: articles.author,
+        source: articles.source,
+        topic: articles.topic,
+        wordCount: articles.wordCount,
+        level: articles.level,
+        vocabIndex: articles.vocabIndex,
+      })
+      .from(articles)
+      .where(and(...baseConds, ...extraConds));
+  // 最新半区：新文章优先，news 槽取最新新闻的行为不变
+  const recent = await selectCandidates([]).orderBy(desc(articles.id)).limit(LOAD_CANDIDATES_RECENT_LIMIT);
+  // 随机半区：从余池里随机抽，让旧文章有机会被投递（Issue #156）
+  const restLimit = LOAD_CANDIDATES_LIMIT - recent.length;
+  let rest: CandidateRow[] = [];
+  if (restLimit > 0) {
+    const recentIds = recent.map((r) => r.id);
+    const restConds = recentIds.length > 0 ? [notInArray(articles.id, recentIds)] : [];
+    rest = await selectCandidates(restConds).orderBy(sql`random()`).limit(restLimit);
+  }
+  // 防御性去重（正常无重叠：随机半区已排除最新半区的 id）
+  const seen = new Set(recent.map((r) => r.id));
+  return [...recent, ...rest.filter((r) => !seen.has(r.id))];
 }
 
 async function insertDelivery(uid: number, article: CandidateRow, slot: ReadingSlot, today: string, reason: string): Promise<DeliveryView> {
