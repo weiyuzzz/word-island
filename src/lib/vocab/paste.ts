@@ -13,6 +13,16 @@ export const PASTE_MAX_WORD_LENGTH = 64;
  */
 const PASTE_WORD_RE = /^[a-z\u00c0-\u024f][a-z\u00c0-\u024f'-]*$/i;
 
+/**
+ * 单词格式校验（Issue #115）：归一化后的 key 只允许英文字母（含拉丁扩展
+ * 字母）、连字符、撇号。采集箱（API / 网页手动添加 / 书屿划词）与批量粘贴
+ * 共用同一份正则，不另写。注意：调用方先 normalizeWord 再调这里；
+ * 长度上限（64）由调用方另行校验。
+ */
+export function isValidWordFormat(key: string): boolean {
+  return PASTE_WORD_RE.test(key);
+}
+
 export interface PasteParseResult {
   /** 校验通过、去重、截断后的单词（归一化小写，按粘贴顺序） */
   words: string[];

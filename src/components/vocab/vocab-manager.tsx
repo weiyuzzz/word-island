@@ -2,18 +2,19 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { AlertCircle, AudioLines, BookOpen, Download, FolderPlus, Loader2, Pencil, Play, Plus, RotateCcw, Search, Share2, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { AlertCircle, AudioLines, BookOpen, Download, FolderPlus, Inbox, Loader2, Pencil, Play, Plus, RotateCcw, Search, Share2, Sparkles, Trash2, Upload, X } from "lucide-react";
 import type { DeckSummary, ImportResult, WordExample, WordStatus, WordView } from "@/lib/types";
 import { STATUS_META, proficiencyLabel } from "@/lib/game/srs";
 import { BUILTIN_DECKS } from "@/data/vocabulary";
 import type { ImportFormat, WordInput } from "@/lib/vocab/parse";
 import { parseMeaning } from "@/lib/vocab/parse-meaning";
 import { cn, formatRelativeTime, percent } from "@/lib/utils";
-import { addWordAction, audioStatsAction, backfillAudioAction, checkCrossDeckDuplicatesAction, createDeckAction, deleteDeckAction, deleteWordAction, exportDeckAction, generateExamplesAction, getWordsAction, listDecksAction, restoreBuiltinDeckAction, shareDeckAction, updateWordAction } from "@/server/actions";
+import { addWordAction, audioStatsAction, backfillAudioAction, checkCrossDeckDuplicatesAction, createDeckAction, deleteDeckAction, deleteWordAction, exportDeckAction, generateExamplesAction, getWordsAction, listDecksAction, listInboxAction, restoreBuiltinDeckAction, shareDeckAction, updateWordAction } from "@/server/actions";
 import { Button, Card, EmptyState, Modal, Pill, ProgressBar, STATUS_TONE, SpeakButton, useToast } from "../ui";
 import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 import { ImportDialog } from "./import-dialog";
 import { ExampleSentences } from "./example-sentences";
+import { InboxView } from "./inbox-view";
 
 const STATUS_FILTERS: { key: WordStatus | "all"; label: string }[] = [
   { key: "all", label: "全部" },
@@ -63,6 +64,9 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
   const [pending, startTransition] = useTransition();
   const [audioStats, setAudioStats] = useState(initialAudioStats);
   const [backfillMsg, setBackfillMsg] = useState<string | null>(null);
+  // 采集箱（Issue #115）：view 在词库列表与采集箱之间切换；切回词库时保留原来的 deckId
+  const [view, setView] = useState<"deck" | "inbox">("deck");
+  const [pendingCount, setPendingCount] = useState(0);
 
   const deck = decks.find((d) => d.id === deckId) ?? null;
   const isCustom = deck?.kind === "custom";
@@ -142,9 +146,28 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
     if (res.ok) setDecks(res.data);
   }, []);
 
+  const refreshInboxCount = useCallback(async () => {
+    const res = await listInboxAction();
+    if (res.ok) setPendingCount(res.data.pendingCount);
+  }, []);
+
+  useEffect(() => {
+    // 挂载时拉一次待处理数（外部数据，见 load 的同款注释）
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void refreshInboxCount();
+  }, [refreshInboxCount]);
+
   const onImported = (result: ImportResult) => {
+    // 上次用的词库（Issue #115）：采集箱导入默认读它，读不到回退当前词库
+    if (result.deckId) {
+      try {
+        localStorage.setItem("wi-last-deck-id", String(result.deckId));
+      } catch {
+        // localStorage 不可用时忽略，下次回退当前词库
+      }
+      setDeckId(result.deckId);
+    }
     void refreshDecks();
-    if (result.deckId) setDeckId(result.deckId);
     void load();
   };
 
@@ -275,7 +298,7 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
   const custom = useMemo(() => decks.filter((d) => d.kind === "custom"), [decks]);
 
   const DeckItem = ({ d }: { d: DeckSummary }) => (
-    <button type="button" onClick={() => setDeckId(d.id)} className={cn("w-full rounded-2xl border p-3 text-left transition", deckId === d.id ? "border-ocean-400 bg-ocean-50" : "border-slate-100 bg-white hover:border-ocean-200")}>
+    <button type="button" onClick={() => { setDeckId(d.id); setView("deck"); }} className={cn("w-full rounded-2xl border p-3 text-left transition", deckId === d.id && view === "deck" ? "border-ocean-400 bg-ocean-50" : "border-slate-100 bg-white hover:border-ocean-200")}>
       <div className="flex items-center justify-between gap-2">
         <span className="truncate text-sm font-semibold">{d.name}</span>
         {d.due > 0 && <Pill tone="coral">{d.due} 待复习</Pill>}
@@ -305,6 +328,18 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
             </Button>
           </div>
         </div>
+        {/* 采集箱入口（Issue #115）：h1 正下方置顶，在“内置词库”分组之前 */}
+        <button
+          type="button"
+          onClick={() => setView("inbox")}
+          className={cn("flex w-full items-center justify-between gap-2 rounded-2xl border p-3 text-left transition", view === "inbox" ? "border-ocean-400 bg-ocean-50" : "border-slate-100 bg-white hover:border-ocean-200")}
+        >
+          <span className="flex items-center gap-2 text-sm font-semibold">
+            <Inbox className="h-4 w-4 text-ocean-600" />
+            采集箱
+          </span>
+          {pendingCount > 0 && <Pill tone="coral">{pendingCount} 待处理</Pill>}
+        </button>
         <div className="flex gap-2 overflow-x-auto no-scrollbar lg:block lg:space-y-2 lg:overflow-visible">
           <div className="hidden text-xs font-semibold uppercase tracking-wider text-slate-400 lg:block">内置词库</div>
           {builtin.map((d) => (
@@ -344,6 +379,9 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
       </aside>
 
       {/* Words */}
+      {view === "inbox" ? (
+        <InboxView decks={decks} defaultDeckId={deckId} aiEnabled={aiEnabled} onImported={onImported} onCountChange={setPendingCount} />
+      ) : (
       <section className="min-w-0 space-y-3">
         <Card className="p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -492,6 +530,7 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
           <EmptyState icon={<BookOpen className="h-7 w-7" />} title="选择或创建一个词库" />
         )}
       </section>
+      )}
 
       {/* Detail modal */}
       <Modal open={Boolean(detail)} onClose={() => setDetail(null)} title="单词详情">

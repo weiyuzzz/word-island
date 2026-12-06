@@ -21,6 +21,8 @@ interface Props {
   onDone: (result: ImportResult) => void;
   /** 只加一个词时回到词库页的手动添加表单 */
   onManualAdd?: () => void;
+  /** 采集箱导入（Issue #115）：打开时预填并自动跑匹配，不用再点「下一步」 */
+  initialPasteText?: string;
 }
 
 const SOURCE_LABEL: Record<MatchedWord["source"], string> = {
@@ -84,7 +86,7 @@ const inputCls = "h-9 w-full rounded-xl border border-slate-200 px-2.5 text-sm o
 /** 词性小框：内容包裹（size 按字数定宽）、不换行、不被挤压（Issue #112）；min-w 兜底，词性被清空重打时框不塌掉。不含 w-full。 */
 const posInputCls = "h-9 min-w-10 shrink-0 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-2 text-center text-sm outline-none focus:border-ocean-400";
 
-export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, onDone, onManualAdd }: Props) {
+export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, onDone, onManualAdd, initialPasteText }: Props) {
   const toast = useToast();
   const customDecks = decks.filter((d) => d.kind === "custom");
   const [target, setTarget] = useState<string>(defaultDeckId && customDecks.some((d) => d.id === defaultDeckId) ? String(defaultDeckId) : "new");
@@ -167,13 +169,16 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
     });
   };
 
-  /** 粘贴流程「下一步」：后端校验 + 自动匹配，只预览不写库 */
-  const goMatch = () => {
+  /** 粘贴流程「下一步」：后端校验 + 自动匹配，只预览不写库。
+   * textArg 供采集箱自动匹配用（state 里的 pasteText 在 effect 里还是旧值，
+   * 必须直接传文本，不读 state）。 */
+  const goMatch = (textArg?: string) => {
     const deckId = target === "new" ? null : Number(target);
     if (!deckId && !newName.trim()) return toast({ kind: "error", title: "请输入新词库名称" });
-    if (!pasteText.trim()) return toast({ kind: "error", title: "请先粘贴单词，每行一个" });
+    const text = textArg ?? pasteText;
+    if (!text.trim()) return toast({ kind: "error", title: "请先粘贴单词，每行一个" });
     startTransition(async () => {
-      const res = await matchPastedWordsAction({ deckId, text: pasteText });
+      const res = await matchPastedWordsAction({ deckId, text });
       if (!res.ok) return toast({ kind: "error", title: res.error });
       const m = res.data;
       if (m.matched.length === 0 && m.unmatched.length === 0) {
@@ -282,6 +287,23 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
       toast({ kind: "error", title: res.data.failed[0]?.reason ?? "暂时生成不了，请稍后再试" });
     }
   };
+  // 采集箱导入（Issue #115）：打开时若带 initialPasteText，预填并自动跑一次
+  // 与「下一步」同一段匹配逻辑；每份文本只自动跑一次，关闭后重置。
+  const autoMatchedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open) {
+      autoMatchedRef.current = null;
+      return;
+    }
+    if (initialPasteText && autoMatchedRef.current !== initialPasteText) {
+      autoMatchedRef.current = initialPasteText;
+      setPasteText(initialPasteText);
+      // 目标是新建词库时须先填新词库名，不自动跑，等用户填好后点「下一步」
+      if (target !== "new" || newName.trim()) goMatch(initialPasteText);
+    }
+    // 只在打开时自动跑一次；goMatch 读的是打开瞬间的 target/newName
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialPasteText]);
 
   /** 复核页「确认导入」：已匹配 + 已补齐的词拼成 JSON，走 importWords 老写入逻辑。
    * 已匹配行：state 里的各段释义按字面 `\n` 拼回存储格式（`joinMeaning`
@@ -688,7 +710,7 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
             />
             <div className="mt-2 flex items-center justify-between gap-2">
               <span className="text-xs text-slate-400">只支持英文字母、连字符与撇号；超 {PASTE_MAX_WORDS} 词自动截断并提示；已匹配的词性、音标、中文释义、例句会自动填好。</span>
-              <Button variant="secondary" icon={<ArrowRight className="h-4 w-4" />} className="shrink-0 whitespace-nowrap" loading={pending} disabled={!pasteText.trim()} onClick={goMatch}>
+              <Button variant="secondary" icon={<ArrowRight className="h-4 w-4" />} className="shrink-0 whitespace-nowrap" loading={pending} disabled={!pasteText.trim()} onClick={() => goMatch()}>
                 下一步
               </Button>
             </div>

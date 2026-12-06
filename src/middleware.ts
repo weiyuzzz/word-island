@@ -5,7 +5,9 @@ import { NextResponse, type NextRequest } from "next/server";
 // #3：/api/tts 不再公开——发音代理此前完全公开、无会话校验；
 // 现在 middleware 先拦一道（cookie 不存在即跳登录），路由内再用
 // currentUserId() 查库校验 token 有效性，伪造 wi_session 也过不去。
-const PUBLIC_PREFIXES = ["/login", "/api/health"];
+// Issue #115：Collect 应用没有 wi_session cookie，令牌接口与采集接口必须放行
+// 无 cookie 的请求；路由内仍用账号密码 / 应用令牌鉴权，middleware 只放行。
+const PUBLIC_PREFIXES = ["/login", "/api/health", "/api/auth/app-token", "/api/inbox"];
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;

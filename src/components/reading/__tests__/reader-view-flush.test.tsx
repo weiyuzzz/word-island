@@ -19,7 +19,7 @@ import type { ArticleView } from "@/server/reading";
 import { saveReadingProgressAction } from "@/server/actions";
 
 vi.mock("@/server/actions", () => ({
-  addReadingWordAction: vi.fn(),
+  addToInboxAction: vi.fn(),
   analyzeSentenceAIAction: vi.fn(),
   deleteNoteAction: vi.fn(),
   finishArticleAction: vi.fn(),

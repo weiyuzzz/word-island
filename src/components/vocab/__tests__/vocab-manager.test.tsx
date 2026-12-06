@@ -27,6 +27,7 @@ vi.mock("@/server/actions", () => ({
   getWordsAction: vi.fn(),
   importWordsAction: vi.fn(),
   listDecksAction: vi.fn(),
+  listInboxAction: vi.fn().mockResolvedValue({ ok: true, data: { items: [], pendingCount: 0 } }),
   restoreBuiltinDeckAction: vi.fn(),
   shareDeckAction: vi.fn(),
   updateWordAction: vi.fn(),

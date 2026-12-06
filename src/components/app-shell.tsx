@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
-import { BookOpen, BookOpenText, ChartColumn, Compass, GraduationCap, House, LogOut, Sprout, TreePalm, Trophy } from "lucide-react";
+import { BookOpen, BookOpenText, ChartColumn, Compass, Download, GraduationCap, House, LogOut, Sprout, TreePalm, Trophy } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { logoutAction } from "@/server/actions";
 import { ImmersiveCtx, ToastProvider } from "./ui";
@@ -112,17 +112,32 @@ export function AppShell({ children, user }: { children: ReactNode; user: ShellU
               })}
             </nav>
             <div className="mt-auto space-y-3">
+              {/* 下载 Collect（Issue #115）：只加卡片，不加导航项 */}
+              <Link href="/download" className="flex items-center gap-3 rounded-2xl border border-ocean-100 bg-ocean-50 px-3.5 py-3 transition hover:border-ocean-300">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-ocean-500 text-white">
+                  <Download className="h-4.5 w-4.5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold text-slate-700">下载 Collect 应用</span>
+                  <span className="block truncate text-[11px] text-slate-500">划词采集，同步到采集箱</span>
+                </span>
+              </Link>
               {user && (
                 <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-100 bg-white px-3 py-2.5">
                   <span className="min-w-0 truncate text-xs font-semibold text-slate-600">{user.username}</span>
-                  <button
-                    type="button"
-                    onClick={logout}
-                    disabled={pending}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-xl px-2 py-1 text-xs text-slate-500 transition hover:bg-slate-100"
-                  >
-                    <LogOut className="h-3.5 w-3.5" /> 退出
-                  </button>
+                  <span className="flex shrink-0 items-center gap-1">
+                    <Link href="/devices" className="rounded-xl px-2 py-1 text-xs text-slate-500 transition hover:bg-slate-100">
+                      设备
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={logout}
+                      disabled={pending}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl px-2 py-1 text-xs text-slate-500 transition hover:bg-slate-100"
+                    >
+                      <LogOut className="h-3.5 w-3.5" /> 退出
+                    </button>
+                  </span>
                 </div>
               )}
               <div className="rounded-2xl bg-sand-50 p-4 text-xs leading-relaxed text-slate-500">
