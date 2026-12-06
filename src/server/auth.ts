@@ -29,7 +29,7 @@ import { INITIAL_CABIN_SLOT } from "@/lib/game/buildings";
 import { levelFromXp } from "@/lib/game/economy";
 import { normalizeWord } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
-import { createSession, currentUserId, hashPassword, requireAdminGate, verifyPassword } from "./session";
+import { createSession, currentUserId, hashPassword, requireAdminGate, runDummyPasswordCheck, verifyPassword } from "./session";
 import { checkLoginRateLimit, recordLoginFailure, resetLoginFailures } from "./rate-limit";
 import { ensureSeeded } from "./player";
 
@@ -165,7 +165,14 @@ export async function loginUser(
   const name = username.trim();
   checkLoginRateLimit(name, opts.ip);
   const [user] = await db.select().from(users).where(eq(users.username, name));
-  if (!user || !verifyPassword(password, user.passwordHash)) {
+  if (!user) {
+    // Issue #146：不存在的用户也跑一次 dummy scrypt，与正常校验同等耗时，
+    // 避免时序泄露用户名是否存在；错误文案与存在用户一致。
+    runDummyPasswordCheck(password);
+    recordLoginFailure(name, opts.ip);
+    throw new Error("用户名或密码错误");
+  }
+  if (!verifyPassword(password, user.passwordHash)) {
     recordLoginFailure(name, opts.ip);
     throw new Error("用户名或密码错误");
   }

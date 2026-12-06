@@ -30,6 +30,26 @@ export function verifyPassword(password: string, stored: string): boolean {
   return candidate.length === expected.length && timingSafeEqual(candidate, expected);
 }
 
+/**
+ * Issue #146：不存在的用户的 dummy 校验。
+ * 固定假盐（16 字节 → 32 位 hex）+ 假哈希（64 字节 → 128 位 hex），与真实
+ * 密码哈希同一格式、同一 scrypt 参数（默认 N=16384, r=8, p=1，输出 64 字节），
+ * 因此跑一次 verifyPassword 的工作量与真实校验完全相同。
+ * 结果实际上恒为 false（仅当 scrypt 输出恰好全零时才可能为 true，概率约
+ * 2^-512，可忽略）；调用方不取返回值，只取其耗时。
+ * 切勿把该常量存入数据库、切勿用作任何真实校验——它只是用来消耗时间的。
+ */
+const DUMMY_PASSWORD_HASH = `${"0".repeat(32)}:${"0".repeat(128)}`;
+
+/**
+ * 对不存在的用户跑一次与真实校验同等工作量的 dummy scrypt，使登录耗时
+ * 不泄露用户名是否存在。无返回值；调用方应在调用后按“用户名或密码
+ * 错误”处理，与存在用户走同一分支。
+ */
+export function runDummyPasswordCheck(password: string): void {
+  verifyPassword(password, DUMMY_PASSWORD_HASH);
+}
+
 // ---------- 会话 ----------
 
 export interface SessionUser {
