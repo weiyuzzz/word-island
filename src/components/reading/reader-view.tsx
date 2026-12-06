@@ -9,12 +9,18 @@ import { ExampleSentences } from "@/components/vocab/example-sentences";
 import { cn, normalizeWord } from "@/lib/utils";
 import { parseMeaning } from "@/lib/vocab/parse-meaning";
 import { NOTE_TYPE_LABEL, baseWord, looksLikeLongSentence, tokenizeParagraph, type NoteType } from "@/lib/reading/text";
-import { addToInboxAction, analyzeSentenceAIAction, deleteNoteAction, finishArticleAction, lookupWordAction, noteFamiliarityAction, removeHighlightAction, saveHighlightAction, saveNoteAction, saveReadingProgressAction } from "@/server/actions";
+import { addToInboxAction, analyzeSentenceAIAction, bookNoteFamiliarityAction, deleteBookNoteAction, deleteNoteAction, finishArticleAction, finishBookAction, lookupWordAction, noteFamiliarityAction, removeBookHighlightAction, removeHighlightAction, saveBookHighlightAction, saveBookNoteAction, saveBookProgressAction, saveHighlightAction, saveNoteAction, saveReadingProgressAction } from "@/server/actions";
 import type { ArticleView, FinishResult, LookupResult } from "@/server/reading";
+import type { BookChapterView } from "@/server/books";
 
 /**
  * 书屿 · 阅读器
  * 逐词渲染 / 点词查卡 / 划词高亮 / 划词记笔记 / 长难句 AI 解析 / 阅读进度与完成奖励
+ *
+ * 书籍模式（Issue #126）：传 book 时渲染书籍章节，initial 仍是 ArticleView 形态
+ * （见 books.ts getBookChapterView）。划词查卡 / 拾词 / AI 解析与文章共用同一
+ * 套能力；进度 / 完成 / 高亮 / 笔记按 book 分支到书籍专用的 action 与表，
+ * 文章路径的行为保持不变。
  */
 
 type Hl = ArticleView["highlights"][number];
@@ -30,7 +36,7 @@ const SOURCE_NAME: Record<string, string> = { conversation: "The Conversation", 
 const FLUSH_CHUNK_SECONDS = 30;
 const FLUSH_RETRY_DELAY_MS = 3000;
 
-export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEnabled: boolean }) {
+export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView; aiEnabled: boolean; book?: BookChapterView["book"] }) {
   const router = useRouter();
   const toast = useToast();
   const { article } = initial;
@@ -107,15 +113,17 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
   // 两次都失败则保留剩余秒数（留待下次 flush）并显示轻量同步失败提示。
   // 定时器与重试用 flushingRef 防重入；卸载时传 { allowRetry: false }，尽力发一次，不等重试。
   useEffect(() => {
-    if (!initial.deliveryId) return;
+    if (!initial.deliveryId && !book) return;
     const deliveryId = initial.deliveryId;
 
     const sendChunk = async (add: number): Promise<boolean> => {
       try {
-        const res = await saveReadingProgressAction({ deliveryId, paragraphIndex: currentRef.current, addSeconds: add });
+        const res = book
+          ? await saveBookProgressAction({ bookId: book.bookId, chapterIndex: book.chapterIndex, paragraphIndex: currentRef.current, addSeconds: add })
+          : await saveReadingProgressAction({ deliveryId: deliveryId!, paragraphIndex: currentRef.current, addSeconds: add });
         return res.ok;
       } catch {
-        // saveReadingProgressAction 正常返回 { ok: false }；此处兜底传输层抛错。
+        // saveReadingProgressAction / saveBookProgressAction 正常返回 { ok: false }；此处兜底传输层抛错。
         return false;
       }
     };
@@ -151,7 +159,7 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
       document.removeEventListener("visibilitychange", onHide);
       void flush({ allowRetry: false });
     };
-  }, [initial.deliveryId]);
+  }, [initial.deliveryId, book]);
 
   // ---------- 选区 ----------
 
@@ -214,7 +222,9 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
     if (!selection) return;
     const { p, start, end } = selection;
     clearSel();
-    const res = await saveHighlightAction({ articleId: article.id, paragraphIndex: p, startOffset: start, endOffset: end, color });
+    const res = book
+      ? await saveBookHighlightAction({ bookId: book.bookId, chapterIndex: book.chapterIndex, paragraphIndex: p, startOffset: start, endOffset: end, color })
+      : await saveHighlightAction({ articleId: article.id, paragraphIndex: p, startOffset: start, endOffset: end, color });
     if (!res.ok) {
       toast({ kind: "error", title: "高亮失败", description: res.error });
       return;
@@ -237,7 +247,7 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
     if (!existingHighlight) return;
     const id = existingHighlight.id;
     clearSel();
-    const res = await removeHighlightAction(id);
+    const res = book ? await removeBookHighlightAction(id) : await removeHighlightAction(id);
     if (!res.ok) {
       toast({ kind: "error", title: "取消高亮失败", description: res.error });
       return;
@@ -286,17 +296,30 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
   const saveNote = async () => {
     if (!noteEditor) return;
     setNoteEditor({ ...noteEditor, saving: true });
-    const res = await saveNoteAction({
-      articleId: article.id,
-      paragraphIndex: noteEditor.p,
-      startOffset: noteEditor.start,
-      endOffset: noteEditor.end,
-      quote: noteEditor.quote,
-      noteType: noteEditor.noteType,
-      content: noteEditor.content,
-      tags: noteEditor.tags.split(/[,，\s]+/).map((t) => t.trim()).filter(Boolean),
-      aiAnalysis: noteEditor.ai || null,
-    });
+    const res = book
+      ? await saveBookNoteAction({
+          bookId: book.bookId,
+          chapterIndex: book.chapterIndex,
+          paragraphIndex: noteEditor.p,
+          startOffset: noteEditor.start,
+          endOffset: noteEditor.end,
+          quote: noteEditor.quote,
+          noteType: noteEditor.noteType,
+          content: noteEditor.content,
+          tags: noteEditor.tags.split(/[,，\s]+/).map((t) => t.trim()).filter(Boolean),
+          aiAnalysis: noteEditor.ai || null,
+        })
+      : await saveNoteAction({
+          articleId: article.id,
+          paragraphIndex: noteEditor.p,
+          startOffset: noteEditor.start,
+          endOffset: noteEditor.end,
+          quote: noteEditor.quote,
+          noteType: noteEditor.noteType,
+          content: noteEditor.content,
+          tags: noteEditor.tags.split(/[,，\s]+/).map((t) => t.trim()).filter(Boolean),
+          aiAnalysis: noteEditor.ai || null,
+        });
     if (!res.ok) {
       setNoteEditor((cur) => (cur ? { ...cur, saving: false } : cur));
       toast({ kind: "error", title: "保存失败", description: res.error });
@@ -318,7 +341,7 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
   };
 
   const removeNote = async (id: number) => {
-    const res = await deleteNoteAction(id);
+    const res = book ? await deleteBookNoteAction(id) : await deleteNoteAction(id);
     if (res.ok) {
       setNotes((prev) => prev.filter((n) => n.id !== id));
       setNoteViewer(null);
@@ -330,10 +353,11 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
   // ---------- 完成 ----------
 
   const atEnd = currentParagraph >= paragraphs.length - 1;
+  const isLastChapter = !book || book.chapterIndex >= book.totalChapters - 1;
   const finish = async () => {
-    if (!initial.deliveryId) return;
+    if (!initial.deliveryId && !book) return;
     setBusy(true);
-    const res = await finishArticleAction(initial.deliveryId);
+    const res = book ? await finishBookAction(book.bookId) : await finishArticleAction(initial.deliveryId!);
     setBusy(false);
     if (!res.ok) {
       toast({ kind: "error", title: "还不能完成", description: res.error });
@@ -408,12 +432,12 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
     <div className="mx-auto max-w-[65ch]" onMouseUp={captureSelection} onTouchEnd={captureSelection}>
       {/* 头部 */}
       <div className="mb-6">
-        <Link href="/reading" className="inline-flex items-center gap-1 text-sm text-slate-500 transition hover:text-ocean-600">
-          <ArrowLeft className="h-4 w-4" /> 书屿
+        <Link href={book ? "/bookshelf" : "/reading"} className="inline-flex items-center gap-1 text-sm text-slate-500 transition hover:text-ocean-600">
+          <ArrowLeft className="h-4 w-4" /> {book ? "书架" : "书屿"}
         </Link>
         <h1 className="mt-3 text-[32px] font-bold leading-[1.2] tracking-[-0.01em]">{article.title}</h1>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-          <Pill tone="ocean">{SOURCE_NAME[article.source] ?? article.source}</Pill>
+          <Pill tone="ocean">{book ? "书籍" : (SOURCE_NAME[article.source] ?? article.source)}</Pill>
           <Pill tone="slate">{article.topic}</Pill>
           <span>{article.wordCount} 词 · 约 {Math.max(1, Math.round(article.wordCount / 220))} 分钟</span>
           {status === "finished" && <Pill tone="leaf"><CheckCircle2 className="h-3 w-3" /> 已读完</Pill>}
@@ -457,7 +481,19 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
             <div className="h-full rounded-full bg-ocean-500 transition-all duration-500" style={{ width: `${pct}%` }} />
           </div>
           <span className="text-xs tabular-nums text-slate-400">{pct}%</span>
-          {initial.deliveryId && status !== "finished" ? (
+          {book && status !== "finished" ? (
+            isLastChapter ? (
+              <Button size="sm" disabled={!atEnd || busy} onClick={finish} title={!atEnd ? "读到最后一页才能完成" : undefined}>
+                {busy ? "结算中…" : "读完领奖"}
+              </Button>
+            ) : (
+              <Link href={`/books/${book.bookId}/chapters/${book.chapterIndex + 1}`}>
+                <Button size="sm" disabled={!atEnd} title={!atEnd ? "读到最后一页才能去下一章" : undefined}>
+                  下一章
+                </Button>
+              </Link>
+            )
+          ) : initial.deliveryId && status !== "finished" ? (
             <Button size="sm" disabled={!atEnd || busy} onClick={finish} title={!atEnd ? "读到最后一页才能完成" : undefined}>
               {busy ? "结算中…" : "读完领奖"}
             </Button>
@@ -651,7 +687,7 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
                     size="sm"
                     variant={noteViewer.familiarity === f ? "primary" : "secondary"}
                     onClick={async () => {
-                      const res = await noteFamiliarityAction([noteViewer.id], f);
+                      const res = book ? await bookNoteFamiliarityAction([noteViewer.id], f) : await noteFamiliarityAction([noteViewer.id], f);
                       if (res.ok) {
                         setNotes((prev) => prev.map((n) => (n.id === noteViewer.id ? { ...n, familiarity: f } : n)));
                         setNoteViewer({ ...noteViewer, familiarity: f });
@@ -695,8 +731,8 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
             <Link href="/notes" className="flex-1">
               <Button variant="secondary" className="w-full">看拾贝笔记</Button>
             </Link>
-            <Link href="/reading" className="flex-1">
-              <Button className="w-full">回书屿</Button>
+            <Link href={book ? "/bookshelf" : "/reading"} className="flex-1">
+              <Button className="w-full">{book ? "回书架" : "回书屿"}</Button>
             </Link>
           </div>
         </div>
