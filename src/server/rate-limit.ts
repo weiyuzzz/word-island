@@ -57,6 +57,9 @@ export const LOGIN_RATE_LIMIT_MESSAGE = "登录失败次数过多，请 15 分�
 
 export const AI_QUOTA_EXCEEDED_MESSAGE = "今日 AI 解析次数已用完，请明天再试";
 export const TTS_RATE_LIMIT_MESSAGE = "请求过于频繁，请稍后再试";
+/** 采集箱写入（Issue #115）：每用户每分钟上限。Collect 同步是低频操作，正常使用远低于此值。 */
+export const INBOX_USER_LIMIT_PER_MINUTE = 60;
+export const INBOX_RATE_LIMIT_MESSAGE = "采集请求过于频繁，请稍后再试";
 
 /** UTC 自然日的 key，避免时区导致跨日边界判断不一致。 */
 export function dayKey(nowMs: number): string {
@@ -152,6 +155,8 @@ export function createDailyQuota(limit: number): DailyQuota {
 export const aiDailyQuota = createDailyQuota(AI_DAILY_LIMIT);
 export const ttsUserLimiter = createSlidingWindowLimiter(TTS_USER_LIMIT_PER_MINUTE, 60_000);
 export const ttsIpLimiter = createSlidingWindowLimiter(TTS_IP_LIMIT_PER_MINUTE, 60_000);
+/** 采集箱写入限流（Issue #115）：每用户 60 次/分钟滑动窗口。 */
+export const inboxUserLimiter = createSlidingWindowLimiter(INBOX_USER_LIMIT_PER_MINUTE, 60_000);
 /** 登录失败计数：按用户名（5 次 / 15 分钟）与按 IP（20 次 / 15 分钟）各一个。 */
 export const loginUserFailureLimiter = createSlidingWindowLimiter(LOGIN_MAX_FAILED_ATTEMPTS, LOGIN_LOCKOUT_WINDOW_MS);
 export const loginIpFailureLimiter = createSlidingWindowLimiter(LOGIN_IP_MAX_FAILED_ATTEMPTS, LOGIN_LOCKOUT_WINDOW_MS);
@@ -161,6 +166,7 @@ export function resetRateLimitsForTest(): void {
   aiDailyQuota.reset();
   ttsUserLimiter.reset();
   ttsIpLimiter.reset();
+  inboxUserLimiter.reset();
   loginUserFailureLimiter.reset();
   loginIpFailureLimiter.reset();
 }
@@ -189,6 +195,14 @@ export function checkAiDailyQuota(userId: number, nowMs = Date.now()): number {
 /** 返还一次 AI 每日配额（上游调用失败时调用；当日无扣减记录时无操作）。 */
 export function refundAiDailyQuota(userId: number, nowMs = Date.now()): void {
   aiDailyQuota.refund(`user:${userId}`, nowMs);
+}
+
+/** 采集箱写入限流（Issue #115）：每用户 60 次/分钟，超限抛 429。 */
+export function checkInboxRateLimit(userId: number, nowMs = Date.now()): void {
+  const userKey = `inbox:user:${userId}`;
+  if (!inboxUserLimiter.tryConsume(userKey, nowMs)) {
+    throw new RateLimitError(INBOX_RATE_LIMIT_MESSAGE, inboxUserLimiter.retryAfterMs(userKey, nowMs));
+  }
 }
 
 /**

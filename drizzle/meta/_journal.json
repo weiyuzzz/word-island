@@ -71,6 +71,13 @@
       "when": 1796545246237,
       "tag": "0009_ai_examples",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796568523876,
+      "tag": "0010_rare_wrecker",
+      "breakpoints": true
     }
   ]
 }

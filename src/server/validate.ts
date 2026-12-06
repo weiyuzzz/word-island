@@ -166,6 +166,23 @@ export const schemas = {
   }),
   deleteNote: z.number().int().positive(),
   lookupWord: z.string().trim().min(1).max(64),
+  // ---------- Word Collector 联动（Issue #115） ----------
+  listInbox: z.object({}),
+  addInboxWords: z.object({
+    words: z.array(z.string().trim().min(1).max(64)).min(1).max(100),
+    source: z.string().trim().max(64).optional(),
+  }),
+  updateInboxWord: z.object({
+    id: z.number().int().positive(),
+    word: z.string().trim().min(1).max(64),
+  }),
+  inboxIds: z.object({
+    ids: z.array(z.number().int().positive()).min(1).max(500),
+  }),
+  addToInbox: z.object({
+    word: z.string().trim().min(1).max(64),
+  }),
+  revokeAppDevice: z.number().int().positive(),
   addReadingWord: z.object({
     word: z.string().trim().min(1).max(64),
     meaning: z.string().trim().min(1).max(256),
@@ -231,6 +248,12 @@ function isKnownError(e: unknown): boolean {
     msg.includes("词库单词不足") ||
     msg.includes("用户名或密码错误") ||
     msg.includes("需要管理员权限") ||
+    // Issue #115：应用令牌 / 设备 / 采集箱的业务错误原样透传
+    msg.includes("已绑定 5 台设备") ||
+    msg.includes("应用令牌无效") ||
+    msg.includes("设备不存在") ||
+    msg.includes("单词不存在") ||
+    msg.includes("采集请求过于频繁") ||
     msg.includes("未登录") ||
     // #22：须改密拦截要原样透传，客户端据此跳改密页
     msg.includes("请先修改初始密码") ||

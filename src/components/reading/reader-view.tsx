@@ -9,7 +9,7 @@ import { ExampleSentences } from "@/components/vocab/example-sentences";
 import { cn, normalizeWord } from "@/lib/utils";
 import { parseMeaning } from "@/lib/vocab/parse-meaning";
 import { NOTE_TYPE_LABEL, baseWord, looksLikeLongSentence, tokenizeParagraph, type NoteType } from "@/lib/reading/text";
-import { addReadingWordAction, analyzeSentenceAIAction, deleteNoteAction, finishArticleAction, lookupWordAction, noteFamiliarityAction, removeHighlightAction, saveHighlightAction, saveNoteAction, saveReadingProgressAction } from "@/server/actions";
+import { addToInboxAction, analyzeSentenceAIAction, deleteNoteAction, finishArticleAction, lookupWordAction, noteFamiliarityAction, removeHighlightAction, saveHighlightAction, saveNoteAction, saveReadingProgressAction } from "@/server/actions";
 import type { ArticleView, FinishResult, LookupResult } from "@/server/reading";
 
 /**
@@ -257,10 +257,13 @@ export function ReaderView({ initial, aiEnabled }: { initial: ArticleView; aiEna
   };
 
   const addWord = async (popover: NonNullable<typeof wordPopover>) => {
-    const d = popover.data;
-    if (!d) return;
+    // Issue #115（#118 遗留）：划词只收进采集箱，不再直接进拾词词库；
+    // 只传词，释义/音标/词性/例句在导入采集箱时才匹配。addToReadingVocab
+    // 函数本身留着（拾词 deck 仍有历史数据），不要删。
+    const word = popover.data?.word || popover.word;
+    if (!word) return;
     setWordPopover({ ...popover, loading: true });
-    const res = await addReadingWordAction({ word: d.word || popover.word, meaning: d.meaning, phonetic: d.phonetic, pos: d.pos, example: selection?.text && !selection.text.includes(" ") ? `${selection.text}（《${article.title}》）` : "" });
+    const res = await addToInboxAction({ word });
     if (res.ok) {
       toast({ kind: "success", title: `已收进采集箱`, description: "去采集箱审核后进词库" });
       setWordPopover(null);

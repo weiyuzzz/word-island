@@ -374,6 +374,11 @@ export interface ImportResult {
   /** 跨词库重复：词已存在于用户的其他词库（导入未跳过，仅统计提示） */
   crossDeckDuplicates: number;
   errors: { line: number; reason: string }[];
+  /** 本次实际写入的去重后 wordKey（归一化后）；采集箱据此标记 imported（Issue #115 M1） */
+  importedWords: string[];
+  /** 已在目标词库（duplicates）或已在其他词库（crossDeckDuplicates）的 wordKey；
+   * 词已在词库中，采集箱这行的使命已完成，同样标记 imported（Issue #115 M1） */
+  alreadyInVocabWords: string[];
 }
 
 /** 跨词库查重结果：某词在用户其他词库中的命中情况 */

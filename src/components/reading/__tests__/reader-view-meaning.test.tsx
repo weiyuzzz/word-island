@@ -13,8 +13,8 @@
  *
  * 文案（Perez 2026-12-06 06:02）：按钮「收进拾词」→「收进采集箱」，
  * toast「已收进「拾词」/ 明天就会出现在学习队列里」→「已收进采集箱 /
- * 去采集箱审核后进词库」。本次只改文案，addWord 的实际写入目标不动——
- * 划词入口真正改接到采集箱接口是 #115 落地后的后续项。
+ * 去采集箱审核后进词库」。#115 落地后划词入口真正改接到采集箱：
+ * addWord 只传词给 addToInboxAction，释义在导入采集箱时才匹配。
  */
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -22,10 +22,10 @@ import type { ReactNode } from "react";
 import { ReaderView } from "../reader-view";
 import { ToastProvider } from "../../ui";
 import type { ArticleView } from "@/server/reading";
-import { addReadingWordAction, lookupWordAction } from "@/server/actions";
+import { addToInboxAction, lookupWordAction } from "@/server/actions";
 
 vi.mock("@/server/actions", () => ({
-  addReadingWordAction: vi.fn(),
+  addToInboxAction: vi.fn(),
   analyzeSentenceAIAction: vi.fn(),
   deleteNoteAction: vi.fn(),
   finishArticleAction: vi.fn(),
@@ -48,7 +48,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 const mockedLookup = vi.mocked(lookupWordAction) as Mock;
-const mockedAdd = vi.mocked(addReadingWordAction) as Mock;
+const mockedAdd = vi.mocked(addToInboxAction) as Mock;
 
 class FakeIntersectionObserver {
   observe() {}
@@ -131,7 +131,7 @@ describe("ReaderView 词卡释义按词性分行 (#118)", () => {
     expect(screen.getByText("收进采集箱")).toBeTruthy();
   });
 
-  it("点「收进采集箱」成功后 toast 为采集箱文案，且仍传原串释义", async () => {
+  it("点「收进采集箱」成功后 toast 为采集箱文案，且只传词（#115）", async () => {
     vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
     mockedLookup.mockResolvedValue({
       ok: true,
@@ -154,13 +154,9 @@ describe("ReaderView 词卡释义按词性分行 (#118)", () => {
     // toast 在 ToastProvider 渲染的 DOM 里同步出现（3 秒后自动消失，findByText 足够快）。
     expect(await screen.findByText("已收进采集箱")).toBeTruthy();
     expect(screen.getByText("去采集箱审核后进词库")).toBeTruthy();
-    // 实际写入目标未动：仍把原串释义传给 addReadingWordAction。
-    expect(mockedAdd).toHaveBeenCalledWith(
-      expect.objectContaining({
-        word: "company",
-        meaning: "n. 公司, 友伴, 交往, 逢队, 朋友, 一群\\nvt. 陪伴\\nvi. 交往",
-      }),
-    );
+    // #115：划词只收进采集箱，只传词；释义/音标/词性/例句不再传，
+    // 导入采集箱时才做释义匹配。
+    expect(mockedAdd).toHaveBeenCalledWith({ word: "company" });
   });
 
   it("无释义时仍显示「（无释义）」", async () => {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { ArrowRight, BookOpen, Brain, CalendarCheck, Check, Crown, Flame, Gift, Hammer, Lock, Sailboat, Sprout, Star, Swords, Target, TreePalm, Trophy, Zap } from "lucide-react";
+import { ArrowRight, BookOpen, Brain, CalendarCheck, Check, Crown, Download, Flame, Gift, Hammer, Lock, Sailboat, Sprout, Star, Swords, Target, TreePalm, Trophy, Zap } from "lucide-react";
 import type { DashboardData, DailyTaskView } from "@/lib/types";
 import { DAILY_GOAL_OPTIONS } from "@/lib/game/economy";
 import { cn, percent } from "@/lib/utils";
@@ -106,6 +106,9 @@ export function DashboardView({ data }: { data: DashboardData }) {
             </Link>
             <Link href="/garden" className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-white/15 px-6 text-base font-semibold text-white backdrop-blur transition hover:bg-white/25 active:scale-[0.98]">
               词汇花园 <Sprout className="h-5 w-5" />
+            </Link>
+            <Link href="/download" className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-white/15 px-6 text-base font-semibold text-white backdrop-blur transition hover:bg-white/25 active:scale-[0.98]">
+              下载 Collect <Download className="h-5 w-5" />
             </Link>
             {loginAvailable && (
               <Button variant="sun" size="lg" icon={<Gift className="h-5 w-5" />} loading={pending && busyKey === "login"} onClick={claimLogin}>
