@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { Apple, Download, Monitor } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { COLLECT_RELEASES_API, COLLECT_RELEASES_URL } from "@/lib/collect-download";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "下载 Collect" };
 
-const RELEASES_URL = "https://github.com/weiyuzzz/word-collector/releases/latest";
-const LATEST_API = "https://api.github.com/repos/weiyuzzz/word-collector/releases/latest";
+const RELEASES_URL = COLLECT_RELEASES_URL;
+const LATEST_API = COLLECT_RELEASES_API;
 
 /** 版本号不硬编：读 GitHub 最新 Release 的 tag_name，失败时显示“最新版”兜底 */
 async function latestTag(): Promise<string | null> {
@@ -42,7 +43,8 @@ const WIN_STEPS = [
 
 /**
  * 下载页（Issue #115）：Mac / Windows 两张卡片，按访问设备自动推荐；
- * 安装包链 GitHub Release 最新版附件，不存在树莓派上。
+ * 下载按钮走同站 /api/download/collect 代理 GitHub 最新版附件直接下载，
+ * 安装包不存在树莓派上；“查看全部版本”仍链 GitHub Releases。
  */
 export default async function DownloadPage() {
   const ua = (await headers()).get("user-agent") ?? "";
@@ -106,9 +108,7 @@ export default async function DownloadPage() {
                 ))}
               </ol>
               <a
-                href={RELEASES_URL}
-                target="_blank"
-                rel="noreferrer"
+                href={`/api/download/collect?os=${card.key}`}
                 className={cn(
                   "mt-5 inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl text-sm font-semibold transition",
                   isRecommended ? "bg-ocean-500 text-white hover:bg-ocean-600" : "border border-slate-200 bg-white text-ink hover:bg-slate-50",
