@@ -732,7 +732,13 @@ export async function setFamiliarity(wordId: number, familiarity: WordFamiliarit
       if (existing) {
         await tx.update(wordProgress).set({ known: true }).where(eq(wordProgress.id, existing.id));
       } else {
-        await tx.insert(wordProgress).values({ userId: uid, wordId, known: true });
+        // 纵深防御：所有写进度行的路径现都先锁单词行，冲突已基本不可达；
+        // 但 onConflictDoUpdate 让万一仍有交错时语义与 insert 完全一致
+        // （只置 known=true），不再抛 23505。
+        await tx
+          .insert(wordProgress)
+          .values({ userId: uid, wordId, known: true })
+          .onConflictDoUpdate({ target: wordProgress.wordId, set: { known: true } });
       }
       return { known: true };
     }

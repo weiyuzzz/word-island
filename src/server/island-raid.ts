@@ -144,12 +144,31 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
   const uid = await currentUserId();
   const day = dateKey();
   return db.transaction(async (tx) => {
+    // #154 后续：先无锁读保卫战行取当波次 wordId，再按全局锁顺序加锁——
+    // 单词行 → 保卫战行 → 进度行 → 玩家行（与 submitAnswer / resolveEvent /
+    // importProgress 一致：恢复第 4 步锁单词行、第 8 步写保卫战行）。
+    // 若先锁保卫战行再锁单词行，会与 importProgress 构成锁顺序倒置：
+    // 恢复持单词行锁（第 4 步、持有到事务提交）等保卫战行（第 8 步 UPDATE），
+    // 保卫战持保卫战行等单词行锁 → 死锁（40P01）。waves 数组在开场后不再
+    // 变化（本函数只改 hearts / wavesResolved / coinsEarned / status），
+    // peek 到的 wordId 与加锁后重读的同一波次 wordId 一致；下面仍做一次
+    // 比对兜底（若备份恢复恰在两者之间改写了本场 waves）。
+    const [peeked] = await tx.select().from(islandRaids).where(and(eq(islandRaids.id, raidId), eq(islandRaids.userId, uid)));
+    if (!peeked) throw new Error("怪物潮记录不存在");
+    const peekedWave = peeked.waves[waveIndex];
+    if (!peekedWave) throw new Error("波次数据异常");
+    await tx.select({ id: words.id }).from(words).where(and(eq(words.id, peekedWave.wordId), eq(words.userId, uid))).for("update");
     const [raid] = await tx.select().from(islandRaids).where(and(eq(islandRaids.id, raidId), eq(islandRaids.userId, uid))).for("update");
     if (!raid) throw new Error("怪物潮记录不存在");
     if (raid.status !== "active") throw new Error("这场怪物潮已经结束了");
     if (waveIndex !== raid.wavesResolved) throw new Error("答题进度不同步，请刷新");
     const wave = raid.waves[waveIndex];
     if (!wave) throw new Error("波次数据异常");
+    // 极端兜底：peek 与加锁之间若备份恢复改写了本场 waves、当波次单词变了，
+    // 补锁新单词行（仍在进度行读之前），保证下面的进度写有单词行锁串行化。
+    if (wave.wordId !== peekedWave.wordId) {
+      await tx.select({ id: words.id }).from(words).where(and(eq(words.id, wave.wordId), eq(words.userId, uid))).for("update");
+    }
     const hit = answerIndex === wave.correctIndex;
     // #38：保卫战答错的词进入错词池（wrongCount+1），与学习会话共用同一错词池
     // （wrongCount > 0 的词即进入错题复习与 countDue 统计）；
@@ -161,7 +180,9 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
     // #152：陈旧怪物潮里残留的已知词——答错不进错词池（见下），答对也不拿
     // 波次金币（WAVE_COINS）；胜利奖励 WIN_BONUS 是整场保卫战结算账本，
     // 不动（能打到胜利必有未知词，buildWaves 已排除已知词）。
-    // 进度行先读一次，两条分支共用（for update 行锁）。
+    // 进度行先读一次，两条分支共用（for update 行锁）。单词行已在上面按
+    // 全局锁顺序（单词行 → 保卫战行 → 进度行 → 玩家行）锁住——无进度行时
+    // 进度行 FOR UPDATE 无行可锁，单词行锁才是串行化首写插入竞态的关键。
     const [existing] = await tx
       .select()
       .from(wordProgress)
