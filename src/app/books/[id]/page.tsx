@@ -20,7 +20,7 @@ export default async function BookPage({ params }: { params: Promise<{ id: strin
     book.progress?.status === "finished" ? 0 : book.progress ? Math.min(book.progress.chapterIndex, book.totalChapters - 1) : 0;
   return (
     <div className="mx-auto max-w-3xl">
-      <Link href="/bookshelf" className="text-sm text-slate-500 transition hover:text-ocean-600">
+      <Link href="/reading?tab=bookshelf" className="text-sm text-slate-500 transition hover:text-ocean-600">
         ← 书架
       </Link>
       <h1 className="mt-3 text-2xl font-bold">{book.title}</h1>
