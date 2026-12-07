@@ -93,8 +93,8 @@ describe("存量库迁移收敛（Issue #1）", () => {
     expect(legacy.readingSeconds).toBe(0);
 
     const applied = await db.execute<{ hash: string }>(sql`select hash from drizzle.__drizzle_migrations`);
-    // 0000 + 0001 + #60 新增的 0002（权重字段）+ #10 新增的 0003（管理员验证标志）+ #24 新增的 0004（并发唯一约束）+ #22 新增的 0005（须改密标志）+ #96 新增的 0006（ECDICT 词典表）+ #98 新增的 0007（熟悉标志 known）+ #25 新增的 0008（userId 索引）+ #137 新增的 0009（AI 例句缓存表）+ #115 新增的 0010（应用令牌与采集箱）+ #126 新增的 0011（书籍模型 5 张表）+ #125 新增的 0012（用户导入文章 owner_id / source_url）
-    expect(applied.rows.length).toBe(13);
+    // 0000 + 0001 + #60 新增的 0002（权重字段）+ #10 新增的 0003（管理员验证标志）+ #24 新增的 0004（并发唯一约束）+ #22 新增的 0005（须改密标志）+ #96 新增的 0006（ECDICT 词典表）+ #98 新增的 0007（熟悉标志 known）+ #25 新增的 0008（userId 索引）+ #137 新增的 0009（AI 例句缓存表）+ #115 新增的 0010（应用令牌与采集箱）+ #126 新增的 0011（书籍模型 5 张表）+ #125 新增的 0012（用户导入文章 owner_id / source_url）+ #128 新增的 0013（系统书推荐标志）+ #128 新增的 0014（系统书同名唯一索引）
+    expect(applied.rows.length).toBe(15);
   });
 
   it("旧自动命名外键已被 drizzle 命名外键取代", async () => {

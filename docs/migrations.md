@@ -41,6 +41,8 @@ app 依赖 `migrate: service_completed_successfully`。非 Docker 部署在
 | `0004_keen_crusher_hogan` | Issue #24 并发唯一约束：`explorations` 每用户一条 active 远征的部分唯一索引、`island_raids` 每用户每天一条的唯一索引。Issue #159 改过本文件：建索引前先删存量重复行（active 远征留 id 最大、怪物潮每 (user, day) 留 id 最大，NULL user_id 行不动），`DROP INDEX` 补 `IF EXISTS`。改已应用的迁移文件是安全的——迁移器只按 journal 的 `when` 跳过已应用迁移，从不比对文件内容 hash；未升到 0004 的旧库升级时跑改后的文件。 |
 | `0006_misty_bloodscream` | Issue #96 ECDICT 全局词典查询表：新建 `dictionary_entries`（`word_key` 唯一索引，`user_id` 恒为 NULL，全局共享，不进学习词库）；数据由 `scripts/import-ecdict.ts` 一次性导入，见 `docs/dictionary.md`。 |
 | `0011_talented_cardiac` | Issue #126 书架：新建 `books`（`user_id` 为 NULL = 系统书）/ `chapters`（`paragraphs` jsonb，与 `articles` 同构）/ `book_progress`（每用户每本书一行）/ `book_highlights` / `book_notes`（与文章高亮、笔记同形，键为 book + 章节）。 |
+| `0013_new_abomination` | Issue #128 系统书推荐：`books` 新增 `recommended`（boolean，默认 false，仅系统书可标，书架里置顶）。8 本默认公版书不在迁移里，由 `scripts/seed-default-books.ts` 从 Project Gutenberg 导入，见 `docs/books.md`。 |
+| `0014_steady_kabuki` | Issue #128 系统书同名唯一：`books` 新增部分唯一索引 `books_system_title_uidx`（`title`，仅 `user_id IS NULL AND source='system'` 的行），并发重跑种子 / 两人同时推同名书时由索引兜底，冲突按“已在架”处理。 |
 
 有意保留的旧库差异（不处理，无害，见 0001 头部注释）：
 

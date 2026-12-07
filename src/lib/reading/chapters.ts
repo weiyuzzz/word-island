@@ -60,7 +60,10 @@ export function splitParagraphs(text: string): string[] {
     .flatMap((block) =>
       block.split(/\n/).reduce<string[]>((acc, line) => {
         const last = acc[acc.length - 1];
-        if (last !== undefined && !lineEndsSentence(last)) {
+        // 标题行本身就是段落边界：单字母罗马数字 "CHAPTER I." 会被缩写
+        // 守卫误判为首字母缩写（J. R. R.）而不分段，下一行内容会被吸进
+        // 标题行导致标题丢失；标题行后一律断开（Issue #128）
+        if (last !== undefined && !lineEndsSentence(last) && !isChapterHeading(last)) {
           acc[acc.length - 1] = `${last}\n${line}`;
         } else {
           acc.push(line);
@@ -151,6 +154,10 @@ const MAX_LATIN_SUBTITLE = 24;
 function isShortSubtitle(rest: string, maxLen: number): boolean {
   const sub = rest.replace(SUBTITLE_SEPARATOR, "").trim();
   if (sub.length === 0) return true;
+  // Gutenberg 惯例：标题行本身以句号收尾（"CHAPTER I."），单独的收尾
+  // 句号 / 省略号 / 方括号不是副标题；只在剩余部分全是这类符号时放行，
+  // "Chapter 1 was the best." 这种带正文词的仍按副标题规则判（不放行）
+  if (/^[.。…\]”’）)]+$/.test(sub)) return true;
   if (sub.length > maxLen) return false;
   return !SENTENCE_END_PUNCT.test(sub);
 }

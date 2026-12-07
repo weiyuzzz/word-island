@@ -32,6 +32,8 @@ export interface BookBrief {
   wordCount: number;
   level: number;
   ownedByMe: boolean;
+  /** 管理员标的推荐（Issue #128）：书架里置顶展示 */
+  recommended: boolean;
   progress: { chapterIndex: number; paragraphIndex: number; status: string; readSeconds: number } | null;
 }
 
@@ -65,44 +67,147 @@ export interface CreateBookInput {
   content: string;
 }
 
-export async function createBook(input: CreateBookInput): Promise<{ bookId: number; chapterCount: number }> {
-  const uid = await currentUserId();
+interface ParsedBook {
+  title: string;
+  author: string;
+  chapters: SplitChapter[];
+}
+
+/** 解析并校验导入内容（txt/epub），与归属无关；createBook 与 insertSystemBook 共用 */
+function parseBookContent(input: CreateBookInput): ParsedBook {
   const title = input.title.trim();
   if (!title) throw new Error("请输入书名");
   if (title.length > 300) throw new Error("书名过长");
   const author = (input.author ?? "").trim().slice(0, 200);
-  let parsed: { title: string; author: string; chapters: SplitChapter[] };
   if (input.format === "txt") {
     if (input.content.length > MAX_TXT_CHARS) throw new Error("文本过长（单次最多 200 万字符）");
     const split = splitTxtToChapters(input.content);
     if (split.length === 0) throw new Error("文本内容为空，切不出章节");
-    parsed = { title, author, chapters: split };
-  } else {
-    if (input.content.length > MAX_EPUB_BASE64_CHARS) throw new Error("EPUB 文件过大（单次最多约 10MB）");
-    let buf: Buffer;
-    try {
-      buf = Buffer.from(input.content, "base64");
-    } catch {
-      throw new Error("EPUB 文件无效");
-    }
-    if (buf.length === 0) throw new Error("EPUB 文件无效");
-    const epub = splitEpubToChapters(buf);
-    parsed = { title, author: author || epub.author, chapters: epub.chapters };
+    return { title, author, chapters: split };
   }
+  if (input.content.length > MAX_EPUB_BASE64_CHARS) throw new Error("EPUB 文件过大（单次最多约 10MB）");
+  let buf: Buffer;
+  try {
+    buf = Buffer.from(input.content, "base64");
+  } catch {
+    throw new Error("EPUB 文件无效");
+  }
+  if (buf.length === 0) throw new Error("EPUB 文件无效");
+  const epub = splitEpubToChapters(buf);
+  return { title, author: author || epub.author, chapters: epub.chapters };
+}
+
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** 把解析好的章节写入 books + chapters，返回 bookId（调用方负责事务与归属字段） */
+async function insertParsedBook(
+  tx: DbTx,
+  owner: { userId: number | null; source: string; recommended: boolean },
+  parsed: ParsedBook,
+): Promise<number> {
   const allParagraphs = parsed.chapters.flatMap((c) => c.paragraphs);
   const wordCount = parsed.chapters.reduce((n, c) => n + c.wordCount, 0);
   const level = estimateLevel(allParagraphs);
-  const bookId = await db.transaction(async (tx) => {
-    const [book] = await tx
-      .insert(books)
-      .values({ userId: uid, title: parsed.title, author: parsed.author, source: input.format, totalChapters: parsed.chapters.length, wordCount, level })
-      .returning({ id: books.id });
-    await tx.insert(chapters).values(
-      parsed.chapters.map((c, i) => ({ bookId: book.id, chapterIndex: i, title: c.title, paragraphs: c.paragraphs, wordCount: c.wordCount })),
-    );
-    return book.id;
-  });
+  const [book] = await tx
+    .insert(books)
+    .values({ userId: owner.userId, title: parsed.title, author: parsed.author, source: owner.source, totalChapters: parsed.chapters.length, wordCount, level, recommended: owner.recommended })
+    .returning({ id: books.id });
+  await tx.insert(chapters).values(
+    parsed.chapters.map((c, i) => ({ bookId: book.id, chapterIndex: i, title: c.title, paragraphs: c.paragraphs, wordCount: c.wordCount })),
+  );
+  return book.id;
+}
+
+export async function createBook(input: CreateBookInput): Promise<{ bookId: number; chapterCount: number }> {
+  const uid = await currentUserId();
+  const parsed = parseBookContent(input);
+  const bookId = await db.transaction(async (tx) => insertParsedBook(tx, { userId: uid, source: input.format, recommended: false }, parsed));
   return { bookId, chapterCount: parsed.chapters.length };
+}
+
+export interface InsertSystemBookInput extends CreateBookInput {
+  /** 标推荐（默认 false）；仅系统书可标 */
+  recommended?: boolean;
+}
+
+export interface InsertSystemBookResult {
+  bookId: number;
+  chapterCount: number;
+  /** 已有同名系统书，本次未写入 */
+  skipped: boolean;
+}
+
+/**
+ * 写入系统书（Issue #128）：userId NULL，所有用户可见；source 固定 "system"。
+ * 自带 requireAdmin 鉴权（与 setBookRecommended / listSystemBooksForAdmin 一致，
+ * 不靠调用方注释维持）；种子脚本不用它（走裸 SQL），管理员推书经 action 层
+ * requireAdminGate 二次验证后再调这里。
+ * 幂等：同名系统书已存在时不重复写，返回 skipped: true；并发重跑由部分唯一
+ * 索引 books_system_title_uidx 兜底（23505 时读回已存在行当作 skipped）。
+ */
+export async function insertSystemBook(input: InsertSystemBookInput): Promise<InsertSystemBookResult> {
+  await requireAdmin();
+  const parsed = parseBookContent(input);
+  try {
+    const { bookId, skipped } = await db.transaction(async (tx) => {
+      const [dup] = await tx
+        .select({ id: books.id })
+        .from(books)
+        .where(and(isNull(books.userId), eq(books.source, "system"), eq(books.title, parsed.title)))
+        .limit(1);
+      if (dup) return { bookId: dup.id, skipped: true };
+      const id = await insertParsedBook(tx, { userId: null, source: "system", recommended: input.recommended ?? false }, parsed);
+      return { bookId: id, skipped: false };
+    });
+    return { bookId, chapterCount: parsed.chapters.length, skipped };
+  } catch (e) {
+    // 并发重跑：另一方在检查后先写入同名系统书，唯一索引报 23505；读回它当作 skipped
+    if (isUniqueViolation(e)) {
+      const [dup] = await db
+        .select({ id: books.id })
+        .from(books)
+        .where(and(isNull(books.userId), eq(books.source, "system"), eq(books.title, parsed.title)))
+        .limit(1);
+      if (dup) return { bookId: dup.id, chapterCount: parsed.chapters.length, skipped: true };
+    }
+    throw e;
+  }
+}
+
+/** 是否唯一冲突（23505）：drizzle 把原始 pg 错误包在 cause 里 */
+function isUniqueViolation(e: unknown): boolean {
+  const err = e as { code?: unknown; cause?: { code?: unknown } } | null;
+  return err?.code === "23505" || err?.cause?.code === "23505";
+}
+
+/** 后台系统书列表行（Issue #128） */
+export interface SystemBookRow {
+  id: number;
+  title: string;
+  author: string;
+  source: string;
+  totalChapters: number;
+  wordCount: number;
+  recommended: boolean;
+}
+
+/** 管理员：系统书列表（后台推书管理用）；推荐的排前面 */
+export async function listSystemBooksForAdmin(): Promise<SystemBookRow[]> {
+  await requireAdmin();
+  const rows = await db
+    .select()
+    .from(books)
+    .where(and(isNull(books.userId), eq(books.source, "system")))
+    .orderBy(desc(books.recommended), desc(books.id));
+  return rows.map((b) => ({ id: b.id, title: b.title, author: b.author, source: b.source, totalChapters: b.totalChapters, wordCount: b.wordCount, recommended: b.recommended }));
+}
+
+/** 管理员：给系统书标 / 取消推荐（Issue #128）；私有书不可标 */
+export async function setBookRecommended(bookId: number, recommended: boolean): Promise<void> {
+  await requireAdmin();
+  const [book] = await db.select().from(books).where(eq(books.id, bookId));
+  if (!book || book.userId !== null || book.source !== "system") throw new Error("书籍不存在");
+  await db.update(books).set({ recommended }).where(eq(books.id, bookId));
 }
 
 export async function listBooks(): Promise<BookBrief[]> {
@@ -112,7 +217,7 @@ export async function listBooks(): Promise<BookBrief[]> {
     .from(books)
     .leftJoin(bookProgress, and(eq(bookProgress.bookId, books.id), eq(bookProgress.userId, uid)))
     .where(visibleBookCondition(uid))
-    .orderBy(desc(books.id));
+    .orderBy(desc(books.recommended), desc(books.id));
   return rows.map(({ b, p }) => ({
     id: b.id,
     title: b.title,
@@ -122,6 +227,7 @@ export async function listBooks(): Promise<BookBrief[]> {
     wordCount: b.wordCount,
     level: b.level,
     ownedByMe: b.userId === uid,
+    recommended: b.recommended,
     progress: p
       ? { chapterIndex: p.chapterIndex, paragraphIndex: p.paragraphIndex, status: p.status, readSeconds: p.readSeconds }
       : null,
@@ -151,6 +257,7 @@ export async function getBook(bookId: number): Promise<{ book: BookBrief; chapte
       wordCount: book.wordCount,
       level: book.level,
       ownedByMe: book.userId === uid,
+      recommended: book.recommended,
       progress: p
         ? { chapterIndex: p.chapterIndex, paragraphIndex: p.paragraphIndex, status: p.status, readSeconds: p.readSeconds }
         : null,

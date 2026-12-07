@@ -236,6 +236,18 @@ export const schemas = {
     format: z.enum(["txt", "epub"]),
     content: z.string().min(1).max(14_000_000),
   }),
+  // ---------- 管理员推书（Issue #128） ----------
+  createSystemBook: z.object({
+    title: z.string().trim().min(1).max(300),
+    author: z.string().trim().max(200).optional(),
+    format: z.enum(["txt", "epub"]),
+    content: z.string().min(1).max(14_000_000),
+    recommended: z.boolean().optional(),
+  }),
+  setBookRecommended: z.object({
+    bookId: z.number().int().positive(),
+    recommended: z.boolean(),
+  }),
   saveBookProgress: z.object({
     bookId: z.number().int().positive(),
     chapterIndex: z.number().int().min(0).max(10000),

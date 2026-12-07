@@ -246,6 +246,7 @@ export function BookshelfView({ initial, imported }: { initial: BookBrief[]; imp
                       <Pill tone="slate">{b.totalChapters} 章</Pill>
                       <Pill tone="slate">{b.wordCount} 词</Pill>
                       {!b.ownedByMe && <Pill tone="ocean">系统书</Pill>}
+                      {b.recommended && <Pill tone="sun">推荐</Pill>}
                       {b.progress?.status === "finished" && <Pill tone="leaf">已读完</Pill>}
                       {b.progress && b.progress.status !== "finished" && <span>读到第 {b.progress.chapterIndex + 1} 章</span>}
                     </div>

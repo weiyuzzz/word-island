@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "books_system_title_uidx" ON "books" USING btree ("title") WHERE "books"."user_id" IS NULL AND "books"."source" = 'system';
