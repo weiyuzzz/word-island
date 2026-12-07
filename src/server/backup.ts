@@ -288,7 +288,8 @@ export interface ImportSummary {
  * 幂等：同一份备份重复导入不会产生重复行——词库/单词/成就是按自然键去重，
  * 每日统计与区域进度按自然键更新，学习场次与答题记录按内容指纹去重，
  * 探索与保卫战按（区域/日期 + 开始时间）去重。
- * 导入顺序按外键依赖：玩家 → 词库 → 单词 → SRS 进度/场次/记录 → 探索 → 其他进度。
+ * 导入顺序按外键依赖：词库 → 单词 → SRS 进度/场次/记录 → 探索 → 其他进度 → 玩家
+ * （玩家放最后：锁顺序要求，见事务末尾注释）。
  * v1 备份（无 SRS 段）仍可导入，缺失的段按空处理。
  */
 export async function importProgress(backup: ProgressBackup): Promise<ImportSummary> {
@@ -316,26 +317,6 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
   };
 
   await db.transaction(async (tx) => {
-    // 1. 玩家档案：有则覆盖恢复，无则创建
-    const playerValues = {
-      name: backup.player?.name ?? "岛主",
-      coins: backup.player?.coins ?? 0,
-      xp: backup.player?.xp ?? 0,
-      streak: backup.player?.streak ?? 0,
-      bestStreak: backup.player?.bestStreak ?? 0,
-      dailyGoal: backup.player?.dailyGoal ?? 30,
-      totalAnswered: backup.player?.totalAnswered ?? 0,
-      totalCorrect: backup.player?.totalCorrect ?? 0,
-      lastStudyDate: backup.player?.lastStudyDate ?? null,
-      lastLoginRewardDate: backup.player?.lastLoginRewardDate ?? null,
-    };
-    const [existingPlayer] = await tx.select({ id: players.id }).from(players).where(eq(players.userId, uid)).limit(1);
-    if (existingPlayer) {
-      await tx.update(players).set(playerValues).where(eq(players.id, existingPlayer.id));
-    } else {
-      await tx.insert(players).values({ userId: uid, ...playerValues });
-    }
-
     // 2. 词库：优先按 slug 匹配（内置词库），无 slug 按名称匹配；不存在则新建
     const deckIdByKey = new Map<string, number>();
     const deckKey = (slug: string | null | undefined, name: string): string => (slug ? `slug:${slug}` : `name:${name}`);
@@ -442,6 +423,13 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
         summary.skippedWordProgress += 1;
         continue;
       }
+      // #154 后续：写进度行前先锁单词行 + 进度行（锁顺序与 submitAnswer /
+      // setFamiliarity 一致：单词行 → 进度行），与并发的作答/标熟悉串行化。
+      // 否则恢复的盲写 upsert 会与并发写入交错：无行时答题方已按空 prev 算出
+      // next，恢复插入后再被其 onConflictDoUpdate 用空值覆盖（快照计数丢失）；
+      // 标熟悉的裸 insert 也会撞上恢复在途的插入行报 23505。
+      await tx.select({ id: words.id }).from(words).where(eq(words.id, wordId)).for("update");
+      await tx.select({ id: wordProgress.id }).from(wordProgress).where(eq(wordProgress.wordId, wordId)).for("update");
       const values = {
         userId: uid,
         wordId,
@@ -685,6 +673,35 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
         .values(values)
         .onConflictDoUpdate({ target: [playerQuests.userId, playerQuests.questKey], set: values });
       summary.playerQuests += 1;
+    }
+
+    // 最后：玩家档案——有则覆盖恢复，无则创建。
+    // #154 后续（死锁修复）：玩家写必须放在事务末尾，绝不能放在第 1 步。
+    // 全局锁顺序是 单词行 → 进度行 → 玩家行（submitAnswer / resolveEvent /
+    // setFamiliarity / resolveRaidWave 均如此）。若恢复先写玩家行（UPDATE/
+    // INSERT 持玩家行锁直到事务提交），再在第 4 步取单词行锁，而并发作答
+    // 已持单词行锁、正等 lockPlayer 取玩家行锁，就形成 玩家→单词 /
+    // 单词→玩家 的死锁环（40P01：作答报 500，或整个恢复被选为牺牲者失败）。
+    // 移到末尾语义不变：第 2–12 步不读玩家行（grep 验证：本函数内 players
+    // 只出现在此处；无任何表外键引用 players.id），且整个导入仍是单事务、
+    // 要么全有要么全无。
+    const playerValues = {
+      name: backup.player?.name ?? "岛主",
+      coins: backup.player?.coins ?? 0,
+      xp: backup.player?.xp ?? 0,
+      streak: backup.player?.streak ?? 0,
+      bestStreak: backup.player?.bestStreak ?? 0,
+      dailyGoal: backup.player?.dailyGoal ?? 30,
+      totalAnswered: backup.player?.totalAnswered ?? 0,
+      totalCorrect: backup.player?.totalCorrect ?? 0,
+      lastStudyDate: backup.player?.lastStudyDate ?? null,
+      lastLoginRewardDate: backup.player?.lastLoginRewardDate ?? null,
+    };
+    const [existingPlayer] = await tx.select({ id: players.id }).from(players).where(eq(players.userId, uid)).limit(1);
+    if (existingPlayer) {
+      await tx.update(players).set(playerValues).where(eq(players.id, existingPlayer.id));
+    } else {
+      await tx.insert(players).values({ userId: uid, ...playerValues });
     }
   });
 

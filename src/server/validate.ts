@@ -357,6 +357,8 @@ function isKnownError(e: unknown): boolean {
     msg.includes("已回答过") ||
     msg.includes("会话已结束") ||
     msg.includes("探索已结束") ||
+    // #154 后续：保卫战波次数据变化的可重试错误，原样透传给用户
+    msg.includes("波次数据已变化") ||
     msg.includes("已领取") ||
     msg.includes("任务尚未完成") ||
     msg.includes("无可用") ||
