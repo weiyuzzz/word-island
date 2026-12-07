@@ -67,6 +67,16 @@ export const LOGIN_RATE_LIMIT_MESSAGE = "登录失败次数过多，请 15 分�
 export const ADMIN_CONFIRM_MAX_FAILED_ATTEMPTS = LOGIN_MAX_FAILED_ATTEMPTS;
 export const ADMIN_CONFIRM_LOCKOUT_WINDOW_MS = LOGIN_LOCKOUT_WINDOW_MS;
 export const ADMIN_CONFIRM_RATE_LIMIT_MESSAGE = "二次确认失败次数过多，请 15 分钟后再试";
+/**
+ * 注册限流（#162）：同一出口 IP 每小时最多注册 REGISTER_IP_MAX_ATTEMPTS 次，
+ * 防单 IP 批量建号（每账号一套词库副本 + 会话行，还会放大 TTS 表滥用）。
+ * 正常用户一生只注册一次，10 次/小时不影响正常注册；每次注册尝试都计一次
+ * （含用户名重复/格式错误），避免用无效请求反复试探烧掉 DB 资源。
+ * 无真实 IP 时不限流（与登录 IP 维度同款约定，避免无头请求共用一个键）。
+ */
+export const REGISTER_IP_MAX_ATTEMPTS = 10;
+export const REGISTER_IP_WINDOW_MS = 60 * 60_000;
+export const REGISTER_RATE_LIMIT_MESSAGE = "注册过于频繁，请 1 小时后再试";
 
 export const AI_QUOTA_EXCEEDED_MESSAGE = "今日 AI 解析次数已用完，请明天再试";
 export const TTS_RATE_LIMIT_MESSAGE = "请求过于频繁，请稍后再试";
@@ -175,8 +185,10 @@ export const loginUserFailureLimiter = createSlidingWindowLimiter(LOGIN_MAX_FAIL
 export const loginIpFailureLimiter = createSlidingWindowLimiter(LOGIN_IP_MAX_FAILED_ATTEMPTS, LOGIN_LOCKOUT_WINDOW_MS);
 /** 二次确认失败计数（Issue #161）：按管理员 userId（5 次 / 15 分钟）。 */
 export const adminConfirmFailureLimiter = createSlidingWindowLimiter(ADMIN_CONFIRM_MAX_FAILED_ATTEMPTS, ADMIN_CONFIRM_LOCKOUT_WINDOW_MS);
+/** 注册计数：按出口 IP（10 次 / 1 小时），见 #162。 */
+export const registerIpLimiter = createSlidingWindowLimiter(REGISTER_IP_MAX_ATTEMPTS, REGISTER_IP_WINDOW_MS);
 
-/** 仅供测试：清空全部单例的计数（含登录与二次确认失败计数）。 */
+/** 仅供测试：清空全部单例的计数（含登录、二次确认失败计数与注册计数）。 */
 export function resetRateLimitsForTest(): void {
   aiDailyQuota.reset();
   ttsUserLimiter.reset();
@@ -185,6 +197,7 @@ export function resetRateLimitsForTest(): void {
   loginUserFailureLimiter.reset();
   loginIpFailureLimiter.reset();
   adminConfirmFailureLimiter.reset();
+  registerIpLimiter.reset();
 }
 
 /** 距下一个 UTC 午夜还剩多少毫秒（每日配额的真实重置点）。 */
@@ -321,6 +334,23 @@ export function resetAdminConfirmFailures(adminId: number): void {
  * 不暴露连接对端 IP，此情况无法在应用内关闭；直接暴露公网本就
  * 是部署文档不推荐的方式（见 docs/deploy-raspberry-pi.md）。
  */
+
+/**
+ * 注册限流（#162）：同一出口 IP 一小时内注册满 REGISTER_IP_MAX_ATTEMPTS 次
+ * 后直接抛 RateLimitError（429，Retry-After 为距解锁的秒数），不建账号、
+ * 不跑 seedUserGames。每次调用都扣减一次（成功与否都计），调用点唯一：
+ * src/server/auth.ts 的 registerAndLogin（入口处，先于一切 DB 操作）。
+ * 无真实 IP（undefined / "unknown"）时不限流——与登录 IP 维度同款约定，
+ * 避免所有无头请求共用一个键互相连累。
+ */
+export function checkRegisterRateLimit(ip?: string, nowMs = Date.now()): void {
+  if (!ip || ip === "unknown") return;
+  const ipKey = `register:ip:${ip}`;
+  if (!registerIpLimiter.tryConsume(ipKey, nowMs)) {
+    throw new RateLimitError(REGISTER_RATE_LIMIT_MESSAGE, registerIpLimiter.retryAfterMs(ipKey, nowMs));
+  }
+}
+
 export function clientIpFromHeaders(headers: Headers): string {
   const cloudflareIp =
     headers.get("cf-connecting-ip")?.trim() || headers.get("true-client-ip")?.trim();
