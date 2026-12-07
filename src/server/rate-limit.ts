@@ -55,6 +55,19 @@ export const LOGIN_IP_MAX_FAILED_ATTEMPTS = 20;
 export const LOGIN_LOCKOUT_WINDOW_MS = 15 * 60_000;
 export const LOGIN_RATE_LIMIT_MESSAGE = "登录失败次数过多，请 15 分钟后再试";
 
+/**
+ * 管理员二次确认限流（Issue #161）：与登录限流同阈值（连续失败 5 次后
+ * 锁定 15 分钟），但 key 只按管理员 userId 计，不含 IP 维度：
+ * - 攻击者已持有管理员会话 token，IP 维度防不住“同一会话换 IP 猜”，
+ *   反而会在 NAT 后连累其他管理员/用户；
+ * - 同一管理员多会话共享计数，换会话也绕不过锁定。
+ * 锁定期间直接抛限流错误，不取密码哈希、不跑 scrypt；锁定期间的试探
+ * 不记数、不延长锁定（锁定时长固定为窗口长度）。
+ */
+export const ADMIN_CONFIRM_MAX_FAILED_ATTEMPTS = LOGIN_MAX_FAILED_ATTEMPTS;
+export const ADMIN_CONFIRM_LOCKOUT_WINDOW_MS = LOGIN_LOCKOUT_WINDOW_MS;
+export const ADMIN_CONFIRM_RATE_LIMIT_MESSAGE = "二次确认失败次数过多，请 15 分钟后再试";
+
 export const AI_QUOTA_EXCEEDED_MESSAGE = "今日 AI 解析次数已用完，请明天再试";
 export const TTS_RATE_LIMIT_MESSAGE = "请求过于频繁，请稍后再试";
 /** 采集箱写入（Issue #115）：每用户每分钟上限。Collect 同步是低频操作，正常使用远低于此值。 */
@@ -160,8 +173,10 @@ export const inboxUserLimiter = createSlidingWindowLimiter(INBOX_USER_LIMIT_PER_
 /** 登录失败计数：按用户名（5 次 / 15 分钟）与按 IP（20 次 / 15 分钟）各一个。 */
 export const loginUserFailureLimiter = createSlidingWindowLimiter(LOGIN_MAX_FAILED_ATTEMPTS, LOGIN_LOCKOUT_WINDOW_MS);
 export const loginIpFailureLimiter = createSlidingWindowLimiter(LOGIN_IP_MAX_FAILED_ATTEMPTS, LOGIN_LOCKOUT_WINDOW_MS);
+/** 二次确认失败计数（Issue #161）：按管理员 userId（5 次 / 15 分钟）。 */
+export const adminConfirmFailureLimiter = createSlidingWindowLimiter(ADMIN_CONFIRM_MAX_FAILED_ATTEMPTS, ADMIN_CONFIRM_LOCKOUT_WINDOW_MS);
 
-/** 仅供测试：清空全部单例的计数（含登录失败计数）。 */
+/** 仅供测试：清空全部单例的计数（含登录与二次确认失败计数）。 */
 export function resetRateLimitsForTest(): void {
   aiDailyQuota.reset();
   ttsUserLimiter.reset();
@@ -169,6 +184,7 @@ export function resetRateLimitsForTest(): void {
   inboxUserLimiter.reset();
   loginUserFailureLimiter.reset();
   loginIpFailureLimiter.reset();
+  adminConfirmFailureLimiter.reset();
 }
 
 /** 距下一个 UTC 午夜还剩多少毫秒（每日配额的真实重置点）。 */
@@ -261,6 +277,29 @@ export function recordLoginFailure(username: string, ip?: string, nowMs = Date.n
 export function resetLoginFailures(username: string, ip?: string): void {
   loginUserFailureLimiter.resetKey(`login:user:${username.trim()}`);
   if (ip && ip !== "unknown") loginIpFailureLimiter.resetKey(`login:ip:${ip}`);
+}
+
+/**
+ * 二次确认限流（Issue #161）：只查不限流、不扣减。同一管理员 15 分钟内
+ * 连续失败 5 次后直接抛限流错误（429，Retry-After 为距解锁的秒数），
+ * 不取密码哈希、不跑 scrypt。调用点唯一：src/server/session.ts 的
+ * confirmAdminPassword（requireAdmin 之后、verifyPassword 之前）。
+ */
+export function checkAdminConfirmRateLimit(adminId: number, nowMs = Date.now()): void {
+  const key = `admin-confirm:user:${adminId}`;
+  if (!adminConfirmFailureLimiter.allowed(key, nowMs)) {
+    throw new RateLimitError(ADMIN_CONFIRM_RATE_LIMIT_MESSAGE, adminConfirmFailureLimiter.retryAfterMs(key, nowMs));
+  }
+}
+
+/** 二次确认失败记一次：按管理员 userId 计。 */
+export function recordAdminConfirmFailure(adminId: number, nowMs = Date.now()): void {
+  adminConfirmFailureLimiter.tryConsume(`admin-confirm:user:${adminId}`, nowMs);
+}
+
+/** 二次确认成功后清零：该管理员的失败计数清掉（下次失败从 0 重新计）。 */
+export function resetAdminConfirmFailures(adminId: number): void {
+  adminConfirmFailureLimiter.resetKey(`admin-confirm:user:${adminId}`);
 }
 
 /** 从请求头取客户端 IP：取 x-forwarded-for 第一项，缺失时回退 x-real-ip。 */
