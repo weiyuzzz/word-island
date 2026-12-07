@@ -275,6 +275,8 @@ async function generateEvents(region: RegionDef, userId: number, kit: boolean, e
     }
     for (const w of shuffle(pool)) {
       if (out.length >= n) break;
+      if (used.has(w.id)) continue;
+      used.add(w.id);
       if (!out.includes(w)) out.push(w);
     }
     return out;

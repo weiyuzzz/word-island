@@ -673,6 +673,13 @@ export function ExpeditionRun({ initial, onExit }: Props) {
               </div>
             )}
           </div>
+        ) : event.status === "pending" && event.questionCount === 0 ? (
+          <div className="p-8 text-center">
+            <p className="text-slate-400">该事件没有可用题目</p>
+            <Button size="lg" className="mt-5" onClick={advance} icon={<ArrowRight className="h-5 w-5" />}>
+              继续探索
+            </Button>
+          </div>
         ) : (
           <div className="p-8 text-center text-slate-400">事件已完成</div>
         )}
