@@ -475,7 +475,14 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
           </p>
         ))}
       </article>
-      <div className="h-24" />
+      {/*
+        文末留空（Issue #214）：须高于悬浮条占用的视口底部区，末行才能完全滚到条上方。
+        悬浮条 pill 高约 58px（按钮 h-9=36 + py-2.5=20 + 边框）；桌面区 24+58=82px，手机区
+        72+58=130px（手机 bottom-72px 是避开底部导航）。h-48/md:h-36 两侧各留约 62px
+        （约 2 行）余量；旧 h-24=96px 桌面仅余 14px、手机为 -34px，末行会被盖住。
+        文章与书籍共用此留空与悬浮条，改动覆盖两种阅读。
+      */}
+      <div className="h-48 md:h-36" />
 
       {/* 底部进度条 */}
       <div className="fixed inset-x-0 bottom-[72px] z-30 flex justify-center px-4 md:bottom-6">
