@@ -32,7 +32,7 @@ import { levelFromXp } from "@/lib/game/economy";
 import { normalizeWord } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
 import { createSession, currentUserId, hashPassword, requireAdminGate, runDummyPasswordCheck, verifyPassword } from "./session";
-import { checkLoginRateLimit, recordLoginFailure, resetLoginFailures } from "./rate-limit";
+import { checkLoginRateLimit, checkRegisterRateLimit, recordLoginFailure, resetLoginFailures } from "./rate-limit";
 import { ensureSeeded } from "./player";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>;
@@ -202,7 +202,18 @@ export async function loginUser(
   return user;
 }
 
-export async function registerAndLogin(username: string, password: string): Promise<{ id: number; username: string; role: string; mustChangePassword: boolean }> {
+/**
+ * 自行注册并登录（#162 限流）：入口先查注册限流——同一出口 IP 一小时内
+ * 注册满 10 次后直接抛 429，不建账号、不跑 seedUserGames。每次尝试都计
+ * 一次（含用户名重复/格式错误）。无真实 IP（测试等无请求上下文）时不限流。
+ * 注意：管理员建号（adminCreateUser）不走这里，不受此限流影响。
+ */
+export async function registerAndLogin(
+  username: string,
+  password: string,
+  opts: { ip?: string } = {},
+): Promise<{ id: number; username: string; role: string; mustChangePassword: boolean }> {
+  checkRegisterRateLimit(opts.ip);
   const user = await createUserAccount(username, password);
   await createSession(user.id);
   return user;

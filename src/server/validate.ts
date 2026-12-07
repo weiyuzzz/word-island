@@ -202,6 +202,20 @@ export const schemas = {
     text: z.string().min(1).max(200000),
   }),
   ingestSource: z.enum(["conversation", "guardian", "bbc", "news"]),
+  // ---------- 用户导入文章（Issue #125） ----------
+  // 注意：这里不对 text 设 max(20000)——超限提示由 user-articles.ts 的
+  // assertCharLimit 给出精确文案（“上限 20000 字符，当前为 X 字符”）；
+  // zod max 会先拦成笼统的“参数校验失败”，违反 #125“超限有明确提示”。
+  importUserArticleText: z.object({
+    title: z.string().trim().min(1).max(300),
+    text: z.string().min(1),
+  }),
+  importUserArticleUrl: z.string().trim().min(1).max(2000),
+  importUserArticleFile: z.object({
+    filename: z.string().trim().min(1).max(255),
+    title: z.string().trim().min(1).max(300).optional(),
+    text: z.string().min(1),
+  }),
   // ---------- 书架（Issue #126） ----------
   createBook: z.object({
     title: z.string().trim().min(1).max(300),
@@ -306,6 +320,10 @@ function isKnownError(e: unknown): boolean {
     msg.includes("今日 AI 解析次数已用完") ||
     // #9：登录限流错误同样透传，否则登录页永远只显示通用文案
     msg.includes("登录失败次数过多") ||
+    // #161：二次确认限流错误同样透传，否则二次验证页永远只显示通用文案
+    msg.includes("二次确认失败次数过多") ||
+    // #162：注册限流错误同样透传，注册页据此提示用户 1 小时后再试
+    msg.includes("注册过于频繁") ||
     msg.includes("单词已存在") ||
     msg.includes("未找到") ||
     // #105：薄弱词精确复习 0 个可复习时的友好错误，原样透传给用户

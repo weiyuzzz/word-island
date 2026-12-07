@@ -12,12 +12,20 @@ import { QuizSession } from "../quiz-session";
 import { ToastProvider } from "../../ui";
 import { initialStudyProgress, type StudyProgress } from "@/lib/study-resume";
 import type { AnswerResult, ClientSession, SessionSummary } from "@/lib/types";
-import { finishSessionAction } from "@/server/actions";
+import { finishSessionAction, getTodayShareCardDataAction } from "@/server/actions";
+import { shareCheckinCard } from "@/lib/share-card-image";
+import type { ShareCardData } from "@/lib/share-card";
 
 vi.mock("@/server/actions", () => ({
   answerAction: vi.fn(),
   finishSessionAction: vi.fn(),
   selfAssessAction: vi.fn(),
+  getTodayShareCardDataAction: vi.fn(),
+}));
+
+// 分享按钮内部走 canvas/分享 API：这里只断言它拿到的是今日数据，不真的生成图片。
+vi.mock("@/lib/share-card-image", () => ({
+  shareCheckinCard: vi.fn(),
 }));
 
 // 结算后 summary 里有 next/link；jsdom 下用普通 <a> 代替，避免 App Router 上下文。
@@ -28,6 +36,16 @@ vi.mock("next/link", () => ({
 }));
 
 const mockedFinish = vi.mocked(finishSessionAction) as Mock;
+const mockedShareCardData = vi.mocked(getTodayShareCardDataAction) as Mock;
+const mockedShareCheckinCard = vi.mocked(shareCheckinCard) as Mock;
+
+const todayShareData: ShareCardData = {
+  date: "2026-12-07",
+  dateLabel: "2026年12月7日",
+  newLearned: 5,
+  reviewed: 12,
+  streak: 3,
+};
 
 afterEach(() => {
   cleanup();
@@ -205,5 +223,62 @@ describe("QuizSession 结算防重 (#15)", () => {
 
     await settle(d);
     expect(screen.getAllByText("获得金币")).toHaveLength(1);
+  });
+});
+
+describe("QuizSession 结算页打卡分享 (#139)", () => {
+  it("结算后出现「分享今日打卡」按钮，点击时用服务端返回的今日数据生成分享图", async () => {
+    const d = deferred<{ ok: true; data: SessionSummary }>();
+    mockedFinish.mockReturnValueOnce(d.promise);
+    mockedShareCardData.mockResolvedValueOnce({ ok: true, data: todayShareData });
+    mockedShareCheckinCard.mockResolvedValueOnce("downloaded");
+    renderSession();
+
+    // 结算前不请求分享数据
+    expect(mockedShareCardData).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /分享今日打卡/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /查看成绩/ }));
+    await settle(d);
+    expect(mockedShareCardData).toHaveBeenCalledTimes(1);
+
+    const btn = await waitFor(() => screen.getByRole("button", { name: /分享今日打卡/ }));
+    expect(btn).toBeTruthy();
+    fireEvent.click(btn);
+    await waitFor(() => expect(mockedShareCheckinCard).toHaveBeenCalledTimes(1));
+    // 关键：传给分享图的是今日总数（newLearned 5 / reviewed 12），不是本节课答对 0 题
+    expect(mockedShareCheckinCard).toHaveBeenCalledWith(todayShareData);
+  });
+
+  it("分享数据加载失败时结算页正常显示，只是不出现分享按钮", async () => {
+    const d = deferred<{ ok: true; data: SessionSummary }>();
+    mockedFinish.mockReturnValueOnce(d.promise);
+    mockedShareCardData.mockResolvedValueOnce({ ok: false, error: "统计暂不可用" });
+    renderSession();
+
+    fireEvent.click(screen.getByRole("button", { name: /查看成绩/ }));
+    await settle(d);
+    await waitFor(() => expect(mockedShareCardData).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: /分享今日打卡/ })).toBeNull();
+    expect(screen.getAllByText("获得金币")).toHaveLength(1);
+  });
+
+  it("断点恢复直接进结算页时同样加载今日分享数据", async () => {
+    mockedShareCardData.mockResolvedValueOnce({ ok: true, data: todayShareData });
+    render(
+      <ToastProvider>
+        <QuizSession
+          session={session}
+          initialProgress={{ ...initialStudyProgress(), phase: "summary", summary }}
+          onExit={() => {}}
+          onRestart={() => {}}
+        />
+      </ToastProvider>,
+    );
+
+    expect(mockedFinish).not.toHaveBeenCalled();
+    const btn = await waitFor(() => screen.getByRole("button", { name: /分享今日打卡/ }));
+    expect(btn).toBeTruthy();
+    expect(mockedShareCardData).toHaveBeenCalledTimes(1);
   });
 });

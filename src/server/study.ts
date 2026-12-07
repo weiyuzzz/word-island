@@ -304,9 +304,13 @@ export async function submitAnswer(input: SubmitAnswerInput): Promise<AnswerResu
     // #26：单词与进度查询都要按当前用户过滤。题目来自服务端会话快照，正常流程
         // 下 wordId 一定属于当前用户；这里显式校验是纵深防御——伪造会话快照里混入
         // 他人 wordId 时直接失败，不会读到 / 覆盖他人的 wordProgress 行。
-    const [word] = await tx.select().from(words).where(and(eq(words.id, q.wordId), eq(words.userId, uid)));
+    // #154：单词行与进度行都加行锁——同一词并发作答时，先到的事务锁住两行，
+    // 后到的事务在读进度前阻塞，读到的是已提交的最新 prev，增量不丢失。
+    // 无进度行时单词行锁仍能串行化首答插入竞态（进度行不存在时 FOR UPDATE 无行可锁）。
+    // 锁顺序与 resolveEvent 一致（会话/事件行 → 单词行 → 进度行 → 玩家行），防死锁。
+    const [word] = await tx.select().from(words).where(and(eq(words.id, q.wordId), eq(words.userId, uid))).for("update");
     if (!word) throw new Error("单词已被删除");
-    const [existing] = await tx.select().from(wordProgress).where(and(eq(wordProgress.wordId, q.wordId), eq(wordProgress.userId, uid)));
+    const [existing] = await tx.select().from(wordProgress).where(and(eq(wordProgress.wordId, q.wordId), eq(wordProgress.userId, uid))).for("update");
     const prev = toState(existing);
 
     if (q.answered) {

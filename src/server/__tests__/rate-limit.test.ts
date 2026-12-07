@@ -127,9 +127,9 @@ describe("TTS 按用户/IP 限流（单例）", () => {
     expect(() => checkTtsAccess(7, "1.2.3.4")).not.toThrow();
   });
 
-  it("clientIpFromHeaders 取 x-forwarded-for 第一项", () => {
+  it("clientIpFromHeaders 取 x-forwarded-for 末项（#163：首项可伪造）", () => {
     const h = new Headers({ "x-forwarded-for": "203.0.113.1, 10.0.0.1" });
-    expect(clientIpFromHeaders(h)).toBe("203.0.113.1");
+    expect(clientIpFromHeaders(h)).toBe("10.0.0.1");
     expect(clientIpFromHeaders(new Headers())).toBe("unknown");
   });
 });

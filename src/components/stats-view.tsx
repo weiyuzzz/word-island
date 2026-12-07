@@ -11,6 +11,8 @@ import { cn, daysUntilReview, isConqueredResting, percent } from "@/lib/utils";
 import { Card, ProgressBar, Ring, SectionTitle, useToast } from "./ui";
 import { ExportProgressButton } from "./export-progress-button";
 import { ImportProgressButton } from "./import-progress-button";
+import { ShareCheckinCardButton } from "./share-checkin-card-button";
+import { buildShareCardData } from "@/lib/share-card";
 import { restoreKnownWordAction } from "@/server/actions";
 import { formatMeaningInline } from "./vocab/meaning-lines";
 
@@ -186,14 +188,15 @@ export function StatsView({ data }: { data: StatsData }) {
   return (
     <div className="space-y-6">
       <div>
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight md:text-2xl">学习统计</h1>
             <p className="mt-1 text-sm text-slate-500">
               累计学习 {data.activeDays} 天 · 答题 {data.totalAnswered} 次
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <ShareCheckinCardButton data={buildShareCardData(data)} />
             <ImportProgressButton />
             <ExportProgressButton />
           </div>
