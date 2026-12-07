@@ -156,7 +156,7 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
+    <div className="mx-auto max-w-5xl space-y-5">
       <div>
         <h1 className="text-xl font-bold tracking-tight md:text-2xl">开始学习</h1>
         <p className="mt-1 text-sm text-slate-500">
@@ -164,70 +164,72 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
         </p>
       </div>
 
-      <section>
-        <div className="mb-2 text-sm font-semibold text-slate-600">第一步 · 学什么</div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {SCOPES.map((s) => {
-            const active = scope === s.key;
-            const disabled = (s.key === "review" && due === 0) || (s.key === "new" && fresh === 0) || (s.key === "wrong" && wrongCount === 0);
-            return (
-              <button key={s.key} type="button" disabled={disabled} onClick={() => setScope(s.key)} className={cn("relative rounded-2xl border-2 p-4 text-left transition disabled:opacity-50", active ? (s.key === "wrong" ? "border-coral-400 bg-coral-50" : "border-ocean-500 bg-ocean-50") : "border-slate-200 bg-white hover:border-ocean-200")}>
-                <div className="flex items-center justify-between">
-                  <s.icon className={cn("h-5 w-5", active ? (s.key === "wrong" ? "text-coral-500" : "text-ocean-600") : "text-slate-400")} />
-                  {s.key === "mixed" ? (
-                    <span className="flex gap-1">
-                      <Pill tone={active ? "ocean" : "slate"}>{due} 复习</Pill>
-                      <Pill tone={active ? "ocean" : "slate"}>{fresh} 新词</Pill>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section>
+          <div className="mb-2 text-sm font-semibold text-slate-600">第一步 · 学什么</div>
+          <div className="grid grid-cols-1 gap-2">
+            {SCOPES.map((s) => {
+              const active = scope === s.key;
+              const disabled = (s.key === "review" && due === 0) || (s.key === "new" && fresh === 0) || (s.key === "wrong" && wrongCount === 0);
+              return (
+                <button key={s.key} type="button" disabled={disabled} onClick={() => setScope(s.key)} className={cn("rounded-2xl border-2 p-4 text-left transition disabled:opacity-50", active ? (s.key === "wrong" ? "border-coral-400 bg-coral-50" : "border-ocean-500 bg-ocean-50") : "border-slate-200 bg-white hover:border-ocean-200")}>
+                  <div className="flex items-center justify-between">
+                    <s.icon className={cn("h-5 w-5", active ? (s.key === "wrong" ? "text-coral-500" : "text-ocean-600") : "text-slate-400")} />
+                    <span className="flex items-center gap-2">
+                      {s.key === "mixed" ? (
+                        <span className="flex gap-1">
+                          <Pill tone={active ? "ocean" : "slate"}>{due} 复习</Pill>
+                          <Pill tone={active ? "ocean" : "slate"}>{fresh} 新词</Pill>
+                        </span>
+                      ) : s.key === "review" ? (
+                        <Pill tone={active ? "ocean" : "slate"}>{due}</Pill>
+                      ) : s.key === "new" ? (
+                        <Pill tone={active ? "ocean" : "slate"}>{fresh}</Pill>
+                      ) : s.key === "weak" ? (
+                        <Pill tone={active ? "ocean" : "slate"}>Top 12 · 计入统计</Pill>
+                      ) : (
+                        <Pill tone="coral">{wrongCount} 错题 · 不计统计</Pill>
+                      )}
+                      <span aria-hidden="true" className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-full text-white transition-opacity", s.key === "wrong" ? "bg-coral-500" : "bg-ocean-500", active ? "opacity-100" : "opacity-0")}>
+                        <Check className="h-3 w-3" />
+                      </span>
                     </span>
-                  ) : s.key === "review" ? (
-                    <Pill tone={active ? "ocean" : "slate"}>{due}</Pill>
-                  ) : s.key === "new" ? (
-                    <Pill tone={active ? "ocean" : "slate"}>{fresh}</Pill>
-                  ) : s.key === "weak" ? (
-                    <Pill tone={active ? "ocean" : "slate"}>Top 12 · 计入统计</Pill>
-                  ) : (
-                    <Pill tone="coral">{wrongCount} 错题 · 不计统计</Pill>
-                  )}
-                </div>
-                <div className="mt-2 text-sm font-semibold">{s.title}</div>
-                <div className="text-xs text-slate-500">{s.desc}</div>
-                {active && (
-                  <span className={cn("absolute right-3 top-3 grid h-5 w-5 place-items-center rounded-full text-white", s.key === "wrong" ? "bg-coral-500" : "bg-ocean-500")}>
-                    <Check className="h-3 w-3" />
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </section>
+                  </div>
+                  <div className="mt-2 text-sm font-semibold">{s.title}</div>
+                  <div className="text-xs text-slate-500">{s.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
-      <section>
-        <div className="mb-2 text-sm font-semibold text-slate-600">第二步 · 怎么练</div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {FORMATS.map((f) => {
-            const active = format === f.key;
-            return (
-              <button key={f.key} type="button" onClick={() => setFormat(f.key)} className={cn("relative rounded-2xl border-2 p-4 text-left transition", active ? "border-ocean-500 bg-ocean-50" : "border-slate-200 bg-white hover:border-ocean-200")}>
-                <div className="flex items-center gap-2">
-                  <f.icon className={cn("h-5 w-5", active ? "text-ocean-600" : "text-slate-400")} />
-                  <span className="text-sm font-semibold">{f.title}</span>
-                  {f.key === "mixed" && <Pill tone="ocean">推荐</Pill>}
-                </div>
-                <div className="mt-1.5 text-xs text-slate-500">{f.desc}</div>
-                {active && (
-                  <span className="absolute right-3 top-3 grid h-5 w-5 place-items-center rounded-full bg-ocean-500 text-white">
-                    <Check className="h-3 w-3" />
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        {scope === "wrong" && (
-          <p className="mt-2 inline-flex items-center rounded-2xl bg-coral-50 px-3 py-2 text-xs text-coral-500">错题练习的结果不计入统计，也不会改变复习计划</p>
-        )}
-      </section>
+        <section>
+          <div className="mb-2 text-sm font-semibold text-slate-600">第二步 · 怎么练</div>
+          <div className="grid grid-cols-1 gap-2">
+            {FORMATS.map((f) => {
+              const active = format === f.key;
+              return (
+                <button key={f.key} type="button" onClick={() => setFormat(f.key)} className={cn("relative rounded-2xl border-2 p-4 text-left transition", active ? "border-ocean-500 bg-ocean-50" : "border-slate-200 bg-white hover:border-ocean-200")}>
+                  <div className="flex items-center gap-2">
+                    <f.icon className={cn("h-5 w-5", active ? "text-ocean-600" : "text-slate-400")} />
+                    <span className="text-sm font-semibold">{f.title}</span>
+                    {f.key === "mixed" && <Pill tone="ocean">推荐</Pill>}
+                  </div>
+                  <div className="mt-1.5 text-xs text-slate-500">{f.desc}</div>
+                  {active && (
+                    <span className="absolute right-3 top-3 grid h-5 w-5 place-items-center rounded-full bg-ocean-500 text-white">
+                      <Check className="h-3 w-3" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {scope === "wrong" && (
+            <p className="mt-2 inline-flex items-center rounded-2xl bg-coral-50 px-3 py-2 text-xs text-coral-500">错题练习的结果不计入统计，也不会改变复习计划</p>
+          )}
+        </section>
+      </div>
 
       <section>
         <div className="mb-2 text-sm font-semibold text-slate-600">选择词库</div>
@@ -283,22 +285,8 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
         </div>
         <div className="ml-auto">
           <Button size="lg" icon={<Play className="h-5 w-5" />} loading={pending} onClick={start} className="w-full sm:w-auto">
-            {(() => {
-              const scopeTitle = SCOPES.find((s) => s.key === scope)!.title;
-              const formatTitle = format === "mixed" ? "混合题型" : "全部听写";
-              // 混合范围按 60% 复习 / 40% 新词估算组合，实际以开局为准
-              const breakdown =
-                scope === "mixed"
-                  ? (() => {
-                      const reviewEst = Math.min(due, Math.ceil(size * 0.6));
-                      const newEst = Math.min(fresh, size - reviewEst);
-                      return `（约 ${reviewEst} 复习 + ${newEst} 新词）`;
-                    })()
-                  : "";
-              return `开始学习 · ${size} 题 · ${scopeTitle} · ${formatTitle}${breakdown}`;
-            })()}
+            开始学习
           </Button>
-          {scope === "mixed" && <p className="mt-1.5 text-right text-xs text-slate-400">题数组合为估算，实际以开局为准</p>}
         </div>
       </section>
 
