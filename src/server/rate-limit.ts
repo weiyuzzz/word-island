@@ -302,9 +302,34 @@ export function resetAdminConfirmFailures(adminId: number): void {
   adminConfirmFailureLimiter.resetKey(`admin-confirm:user:${adminId}`);
 }
 
-/** 从请求头取客户端 IP：取 x-forwarded-for 第一项，缺失时回退 x-real-ip。 */
+/**
+ * 从请求头取客户端 IP（Issue #163）：只信任反代追加的值。
+ *
+ * 旧实现无条件取 x-forwarded-for 首项——首项是客户端可任意填写的值，
+ * 每次换一个伪造首项就能换一个限流桶，IP 维度限流形同虚设。
+ * 新优先级：
+ * 1. `CF-Connecting-IP` / `True-Client-IP`：Cloudflare 在边缘改写为
+ *    真实客户端 IP，客户端自带的值到不了应用（Cloudflare Tunnel 部署）；
+ * 2. `x-forwarded-for` **末项**：反代把直连它的对端 IP 追加到末尾，
+ *    只有这一项不是客户端能伪造的；前面的项全部忽略；
+ * 3. `x-real-ip`；4. 缺失为 "unknown"（调用方按既有约定跳过 IP 维度）。
+ *
+ * 假设与残留风险：要求头到达应用时至少经过一层追加型反代
+ * （Cloudflare Tunnel / 反向代理），或直连时根本没有这些头
+ * （Tailscale 推荐部署）。若完全无反代且直连公网，客户端自带的
+ * XFF/CF 头仍是自选值——Next.js Server Actions / Route Handlers
+ * 不暴露连接对端 IP，此情况无法在应用内关闭；直接暴露公网本就
+ * 是部署文档不推荐的方式（见 docs/deploy-raspberry-pi.md）。
+ */
 export function clientIpFromHeaders(headers: Headers): string {
+  const cloudflareIp =
+    headers.get("cf-connecting-ip")?.trim() || headers.get("true-client-ip")?.trim();
+  if (cloudflareIp) return cloudflareIp;
   const forwarded = headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]!.trim();
+  if (forwarded) {
+    const hops = forwarded.split(",").map((h) => h.trim()).filter(Boolean);
+    const lastHop = hops[hops.length - 1];
+    if (lastHop) return lastHop;
+  }
   return headers.get("x-real-ip")?.trim() || "unknown";
 }
