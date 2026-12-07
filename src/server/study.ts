@@ -130,6 +130,19 @@ export interface CreateSessionInput {
   size: number;
 }
 
+/**
+ * 错词池可抽口径（Issue #153，与 createSession 的 wrong 抽样同一条件）：
+ * 只有「已攻克且复查时间在未来」（攻克休整期）的词不可抽；其余答错过的词都可抽：
+ * - conquered=false → 可抽（无论 nextReviewAt）
+ * - nextReviewAt 为空 → 可抽
+ * - nextReviewAt <= now → 已到期，可抽
+ * 计数侧（countDue / listDecks / getWords(wrongOnly)）复用同一条件，
+ * 避免启动器显示的错题数与实际可抽题数不一致。
+ */
+export function wrongPoolCondition(now: Date) {
+  return or(eq(wordProgress.conquered, false), isNull(wordProgress.nextReviewAt), lte(wordProgress.nextReviewAt, now));
+}
+
 export async function createSession(input: CreateSessionInput): Promise<ClientSession> {
   await ensureSeeded();
   const uid = await currentUserId();
@@ -177,7 +190,7 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
           deckFilter,
           eq(wordProgress.known, false),
           gt(wordProgress.wrongCount, 0),
-          or(eq(wordProgress.conquered, false), isNull(wordProgress.nextReviewAt), lte(wordProgress.nextReviewAt, now)),
+          wrongPoolCondition(now),
         ),
       )
       .orderBy(sql`${wordProgress.weight} * random() desc`)
@@ -580,6 +593,7 @@ export async function finishSession(sessionId: number): Promise<SessionSummary> 
 export async function countDue(deckId: number | null = null): Promise<{ due: number; fresh: number; wrong: number }> {
   await ensureSeeded();
   const uid = await currentUserId();
+  const now = new Date();
   const deckFilter = deckId ? and(eq(words.deckId, deckId), eq(words.userId, uid)) : eq(words.userId, uid);
   const [dueRow] = await db
     .select({ count: sql<number>`count(*)::int` })
@@ -595,7 +609,8 @@ export async function countDue(deckId: number | null = null): Promise<{ due: num
     .select({ count: sql<number>`count(*)::int` })
     .from(words)
     .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(deckFilter, eq(wordProgress.known, false), gt(wordProgress.wrongCount, 0)));
+    // 错题计数与抽样同一口径（Issue #153）：攻克休整期的词不计入
+    .where(and(deckFilter, eq(wordProgress.known, false), gt(wordProgress.wrongCount, 0), wrongPoolCondition(now)));
   return { due: dueRow?.count ?? 0, fresh: freshRow?.count ?? 0, wrong: wrongRow?.count ?? 0 };
 }
 

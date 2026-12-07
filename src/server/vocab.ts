@@ -12,6 +12,7 @@ import { normalizeWord } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
 import { ensureSeeded } from "./player";
 import { currentUserId } from "./session";
+import { wrongPoolCondition } from "./study";
 import { getCachedExamplesMany } from "./examples";
 
 export async function listDecks(): Promise<DeckSummary[]> {
@@ -30,7 +31,8 @@ export async function listDecks(): Promise<DeckSummary[]> {
       learned: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new')::int`,
       mastered: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} = 'mastered')::int`,
       due: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.status} <> 'new' and ${wordProgress.nextReviewAt} <= now() and not ${wordProgress.known})::int`,
-      wrong: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.wrongCount} > 0 and not ${wordProgress.known})::int`,
+      // 错题计数与抽样同一口径（Issue #153）：攻克休整期的词不计入
+      wrong: sql<number>`count(${wordProgress.id}) filter (where ${wordProgress.wrongCount} > 0 and not ${wordProgress.known} and ${wrongPoolCondition(new Date())})::int`,
     })
     .from(decks)
     .leftJoin(words, eq(words.deckId, decks.id))
@@ -80,8 +82,9 @@ export async function getWords(filter: WordFilter): Promise<{ items: WordView[];
       conditions.push(eq(wordProgress.status, filter.status));
     }
   }
-  // 错词筛选即错词池口径：已标熟悉（known，Issue #98）的词已退出错词池，不再列出
-  if (filter.wrongOnly) conditions.push(and(gt(wordProgress.wrongCount, 0), eq(wordProgress.known, false))!);
+  // 错词筛选即错词池口径（Issue #153）：已标熟悉（known，Issue #98）的词已退出错词池，
+  // 攻克休整期的词也不再列出，与 countDue / 抽样一致
+  if (filter.wrongOnly) conditions.push(and(gt(wordProgress.wrongCount, 0), eq(wordProgress.known, false), wrongPoolCondition(new Date()))!);
   const where = and(...conditions);
 
   const [countRow] = await db
