@@ -123,10 +123,13 @@ export { isConqueredResting } from "@/lib/utils";
 
 /**
  * 统计页薄弱词 Top 12（Issue #105 共享查询）：known=false、status != "new"，
- * 按 wrongCount DESC、proficiency ASC、id ASC（并列决胜键，保证 Top 12 的集合
- * 与顺序在统计页与精确会话两次调用间稳定）取 12 个；不过滤 conquered /
- * nextReviewAt，也不要求 wrongCount > 0。统计页与精确复习（study.ts kind=weak）
- * 共用此函数，保证两边看到的是同一组词、同一顺序。
+ * 按 wrongCount DESC、proficiency ASC、id ASC（并列决胜键）取 12 个；不过滤
+ * conquered / nextReviewAt，也不要求 wrongCount > 0。
+ * 统计页与精确会话（study.ts kind=weak）共用此函数：同一查询、同一顺序；
+ * 但两次调用是两次独立查询、无快照（Issue #168 D-3），“稳定”只在数据不变时
+ * 成立——用户在统计页停留期间另一标签页答题或休整到期，都会让“一键复习”
+ * 抽到的集合偏离屏幕 Top 12；且会话侧再去掉攻克休整词且不补位（Issue #168
+ * D-2），故会话题集是 Top 12 的子集，不一定是同一组词。
  */
 export async function getWeakWords(uid: number): Promise<WeakWord[]> {
   const weakRows = await db
@@ -191,11 +194,17 @@ export async function getStats(): Promise<StatsData> {
     .from(wordProgress)
     .where(eq(wordProgress.userId, uid))
     .groupBy(wordProgress.status);
+  // 已标熟悉的新词（Issue #98）：有进度行但从未学过，掌握分布的“新词”里要扣掉，
+  // 否则统计页会把它们算回未学习（Issue #168 A-9）；与 getDashboard 的 knownNew 同口径
+  const [knownNewRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(wordProgress)
+    .where(and(eq(wordProgress.userId, uid), eq(wordProgress.status, "new"), eq(wordProgress.known, true)));
   const [wordsRow] = await db.select({ count: sql<number>`count(*)::int` }).from(words).where(eq(words.userId, uid));
   const statusCounts: Record<WordStatus, number> = { new: 0, learning: 0, review: 0, mastered: 0 };
   for (const r of statusRows) statusCounts[r.status as WordStatus] = r.count;
   const totalWords = wordsRow?.count ?? 0;
-  statusCounts.new = Math.max(0, totalWords - statusCounts.learning - statusCounts.review - statusCounts.mastered);
+  statusCounts.new = Math.max(0, totalWords - statusCounts.learning - statusCounts.review - statusCounts.mastered - (knownNewRow?.count ?? 0));
 
   const now = new Date();
   const in24h = new Date(now.getTime() + 24 * 3600 * 1000);

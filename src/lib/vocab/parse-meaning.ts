@@ -80,9 +80,27 @@ export function parseMeaning(meaning: string): MeaningSegment[] {
 /** 把各行拼回存储格式：字面 `\n` 连接；单段时原样返回。 */
 export function joinMeaning(segments: MeaningSegment[]): string {
   return segments
-    .map((s) => (s.pos ? (s.meaning ? `${s.pos} ${s.meaning}` : s.pos) : s.meaning))
+    .map((s) => {
+      // Issue #168 D-9：词性归一化后拼回——用户在复核页把词性改成 `v`（无点号）
+      // 就点确认时，存库前补成 `v.`，下次解析才能识别词性，不会把 `v` 丢进正文
+      const pos = s.pos ? normalizePosTag(s.pos) : null;
+      return pos ? (s.meaning ? `${pos} ${s.meaning}` : pos) : s.meaning;
+    })
     .filter((s) => s !== "")
     .join("\\n");
+}
+
+/**
+ * 词性归一化（Issue #168 D-9）：有字母无点号时自动补 `.`，如 `v` → `v.`、
+ * `n/v` → `n/v.`、`n./v` → `n./v.`；已有结尾点号、为空或含其他字符时原样返回。
+ * 只认字母、点号与 `/`、`&` 连接符，避免把中文或杂字改写。
+ */
+export function normalizePosTag(pos: string): string {
+  const trimmed = pos.trim();
+  if (!trimmed) return trimmed;
+  if (trimmed.endsWith(".")) return trimmed;
+  if (/^[A-Za-z][A-Za-z./&]*$/.test(trimmed)) return `${trimmed}.`;
+  return trimmed;
 }
 
 /** 是否含至少一段非空中文意思（复核页“可导入”判断用：只剩词性标记不算）。 */
