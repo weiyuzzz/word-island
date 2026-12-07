@@ -134,6 +134,26 @@ banana,,n.,,,`;
     expect(parsed.items[0].meaning).toBe('你好，"世界"');
     expect(parsed.items[0].example).toBe("Hello, world");
   });
+
+  it("释义超过 256 字时按条目报错、不导入（Issue #168 A-12）", () => {
+    // 与手动加词 WORD_INPUT 的 meaning max(256) 一致；超长不截断、与单词过长同款处理
+    const longMeaning = "释".repeat(257);
+    const csv = parseCsvWords(`word,phonetic,pos,meaning\ntoolong,,n.,${longMeaning}\nshort,,n.,短释义`);
+    expect(csv.items.map((i) => i.word)).toEqual(["short"]);
+    expect(csv.issues).toHaveLength(1);
+    expect(csv.issues[0].reason).toContain("释义过长");
+    const json = parseJsonWords(JSON.stringify([{ word: "toolong", meaning: longMeaning }, { word: "short", meaning: "短释义" }]));
+    expect(json.items.map((i) => i.word)).toEqual(["short"]);
+    expect(json.issues).toHaveLength(1);
+    expect(json.issues[0].reason).toContain("释义过长");
+  });
+
+  it("释义恰好 256 字可导入", () => {
+    const meaning256 = "释".repeat(256);
+    const res = parseJsonWords(JSON.stringify([{ word: "ok", meaning: meaning256 }]));
+    expect(res.items).toHaveLength(1);
+    expect(res.issues).toHaveLength(0);
+  });
 });
 
 describe("工具函数", () => {

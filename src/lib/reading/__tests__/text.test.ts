@@ -30,6 +30,20 @@ describe("lemmatize / baseWord", () => {
     expect(baseWord("researchers’")).toBe("researchers");
     expect(baseWord("planet's")).toBe("planet");
   });
+
+  it("去 e 尾不再做：词元还原返回真词形（Issue #168 D-11）", () => {
+    // 原案：lives 去 s 得 live、再去 e 得 liv，命中不了词库里 live 的原形 key
+    expect(lemmatize("lives")).toBe("live");
+    expect(lemmatize("causes")).toBe("cause");
+    expect(lemmatize("makes")).toBe("make");
+    expect(lemmatize("takes")).toBe("take");
+    expect(lemmatize("loves")).toBe("love");
+    expect(lemmatize("dances")).toBe("dance");
+    // 无屈折的原形本身也不再去 e
+    expect(lemmatize("live")).toBe("live");
+    expect(lemmatize("cause")).toBe("cause");
+    expect(lemmatize("decline")).toBe("decline");
+  });
 });
 
 describe("buildVocabIndex", () => {

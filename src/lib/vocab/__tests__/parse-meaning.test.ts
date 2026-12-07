@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasMeaning, joinMeaning, normalizeEcdictPos, parseMeaning } from "../parse-meaning";
+import { hasMeaning, joinMeaning, normalizeEcdictPos, normalizePosTag, parseMeaning } from "../parse-meaning";
 
 /** Issue #112：释义解析（纯函数，不碰数据库） */
 describe("parseMeaning / joinMeaning（Issue #112）", () => {
@@ -184,5 +184,44 @@ describe("normalizeEcdictPos（Issue #143）", () => {
   it("含空格 / 百分号的变体原样返回（评审补漏）", () => {
     expect(normalizeEcdictPos("n:46 /v:54")).toBe("n:46 /v:54");
     expect(normalizeEcdictPos("n:46%/v:54%")).toBe("n:46%/v:54%");
+  });
+});
+
+/** Issue #168 D-9：确认导入时词性没写点号（如 v），存库后下次解析会丢进正文 */
+describe("normalizePosTag / joinMeaning 词性归一化（Issue #168 D-9）", () => {
+  it("有字母无点号时自动补 .", () => {
+    expect(normalizePosTag("v")).toBe("v.");
+    expect(normalizePosTag("n")).toBe("n.");
+    expect(normalizePosTag("adj")).toBe("adj.");
+    expect(normalizePosTag("n/v")).toBe("n/v.");
+    expect(normalizePosTag("n./v")).toBe("n./v.");
+    expect(normalizePosTag("adj.&adv")).toBe("adj.&adv.");
+  });
+
+  it("已有结尾点号、为空或含其他字符时原样返回", () => {
+    expect(normalizePosTag("v.")).toBe("v.");
+    expect(normalizePosTag("n./v.")).toBe("n./v.");
+    expect(normalizePosTag("")).toBe("");
+    expect(normalizePosTag("  ")).toBe("");
+    expect(normalizePosTag("v 学习")).toBe("v 学习");
+    expect(normalizePosTag("123")).toBe("123");
+  });
+
+  it("joinMeaning 拼回时归一化：无点号词性存库前补点，下次解析能识别", () => {
+    // 复核页把词性改成 v 就点确认的原案：存库释义曾是 "v 学习；研究\nv. 学习；研究"，
+    // 下次解析首段无法识别词性，v 会作为正文显示
+    expect(
+      joinMeaning([
+        { pos: "v", meaning: "学习；研究" },
+        { pos: "v.", meaning: "学习；研究" },
+      ]),
+    ).toBe("v. 学习；研究\\nv. 学习；研究");
+    // 归一化后的存储串重解析：两段词性都识别，不丢进正文
+    expect(parseMeaning(joinMeaning([{ pos: "v", meaning: "学习；研究" }]))).toEqual([
+      { pos: "v.", meaning: "学习；研究" },
+    ]);
+    // 无词性段与空词性不受影响
+    expect(joinMeaning([{ pos: null, meaning: "自学；钻研" }])).toBe("自学；钻研");
+    expect(joinMeaning([{ pos: "", meaning: "自学；钻研" }])).toBe("自学；钻研");
   });
 });

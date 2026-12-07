@@ -77,7 +77,8 @@ export async function getWords(filter: WordFilter): Promise<{ items: WordView[];
   }
   if (filter.status && filter.status !== "all") {
     if (filter.status === "new") {
-      conditions.push(or(sql`${wordProgress.id} is null`, eq(wordProgress.status, "new"))!);
+      // Issue #168 A-9：已标熟悉的新词（known）不算“新词”，与统计页 statusCounts.new 同口径
+      conditions.push(or(sql`${wordProgress.id} is null`, and(eq(wordProgress.status, "new"), eq(wordProgress.known, false)))!);
     } else {
       conditions.push(eq(wordProgress.status, filter.status));
     }

@@ -5,7 +5,7 @@
  * 不再出现字面 `\n` 杂字；行内其他内容（进度条、错题数）不变。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { StatsView } from "../stats-view";
 import { ToastProvider } from "../ui";
@@ -74,5 +74,43 @@ describe("StatsView 薄弱词释义（Issue #160）", () => {
     expect(container.textContent).not.toContain("\\n");
     // 行内其他内容不变
     expect(screen.getByText("错 2")).toBeTruthy();
+  });
+
+  it("休整到期后按钮计数刷新，不再卡在首帧快照（Issue #168 D-5）", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-08T12:00:00+08:00"));
+      const resting: StatsData = {
+        ...data,
+        weakWords: [
+          {
+            id: 2,
+            word: "resting",
+            meaning: "n. 休息",
+            status: "learning",
+            proficiency: 10,
+            wrongCount: 2,
+            correctCount: 3,
+            conquered: true,
+            // 首帧时仍在休整期（10 秒后到期），按钮不应出现
+            nextReviewAt: new Date("2026-12-08T12:00:10+08:00").toISOString(),
+          },
+        ],
+      };
+      render(
+        <ToastProvider>
+          <StatsView data={resting} />
+        </ToastProvider>,
+      );
+      expect(screen.queryByText(/一键复习薄弱词/)).toBeNull();
+      // 30 秒刷新一次快照：推进 31 秒后该词已到期，按钮出现、计数为 1。
+      // 旧实现 nowMs 永不更新，按钮永远不出现。
+      await act(async () => {
+        vi.advanceTimersByTime(31_000);
+      });
+      expect(screen.getByText("一键复习薄弱词（1 个）")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

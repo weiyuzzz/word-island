@@ -81,6 +81,15 @@ describe("粘贴去重扩大到全部本地词库（Issue #112）", () => {
     expect(r.crossDeckDuplicates[0]!.deckId).toBe(otherDeckId);
   });
 
+  it("去 e 词元命中：lives 按 live 命中，不再当新词导入（Issue #168 D-11）", async () => {
+    await addWord(otherDeckId, { word: "live", phonetic: "", pos: "v.", meaning: "生活；居住", example: "", translation: "", difficulty: 2 });
+    const r = await matchPastedWords(targetDeckId, "lives");
+    expect(r.matched).toEqual([]);
+    expect(r.unmatched).toEqual([]);
+    expect(r.crossDeckDuplicates.map((d) => d.word)).toEqual(["lives"]);
+    expect(r.crossDeckDuplicates[0]).toEqual({ word: "lives", deckId: otherDeckId, deckName: "其他词库" });
+  });
+
   it("内置词库在去重范围内：播种的 accommodate 命中 IELTS 高频核心词", async () => {
     const r = await matchPastedWords(targetDeckId, "accommodate");
     expect(r.matched).toEqual([]);

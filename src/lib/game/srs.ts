@@ -179,6 +179,8 @@ export function proficiencyLabel(p: number): string {
  * - 权重 w：首次出错 w=1.0；此后每次出错（任何题型）w×1.5，上限 3.0；3 次出错 ⇒ w=2.25（高频阈值）。
  * - s：连续拼对次数（spelling / dictation 题型）；k：复习中连续答对次数（任何题型）。
  * - 衰减：s≥3 后，每多一次拼对 w×0.8，下限 0.1（词永不出池）；中间出错则 w×1.5，s、k 清零。
+ * - 提示/犹豫答对（quality=1，Issue #168 A-7）：拼对不计 s（s 不增），其余与干脆答对相同；
+ *   即 s 只由无提示、无犹豫的拼对累积。
  * - 间隔阶梯（按 k）：k=0→1 天，k=1→3 天，k=2→7 天，k=3→14 天，k=4→30 天，k=5→攻克。
  * - 攻克：k=5 且 s≥3 ⇒ w×0.1（下限 0.1），词留在错词池，nextReviewAt 定 21 天后（到期前不参与抽样）。
  * - 攻克后复查：答对 ⇒ 间隔 ×2（21→42→84 天…），w×0.8；答错 ⇒ w=0.5，间隔回 1 天，攻克撤销，s、k 清零。
@@ -242,8 +244,13 @@ export function applyWeightError(prev: Pick<WeightState, "weight" | "wrongCount"
  * 按权重模型推进一次作答后的错词状态。只改权重模型字段（weight / s / k /
  * conquered / wrongCount / intervalMinutes / nextReviewAt），不碰熟练度与状态，
  * 调用方（study.ts）负责与 applyReview 的结果合并。
+ *
+ * quality（Issue #168 A-7）：与 applyReview 同一套 0/1/2 口径；quality=1
+ *（用了提示 / 犹豫答对）的拼对不计 s（spellStreak 不增），避免一路“提示通关”
+ * 刷满 s 达成攻克；k（reviewStreak）照常推进，与基础 SRS 把 quality=1 算答对一致。
+ * 未传 quality 的老调用方默认按 2（干脆答对）处理，行为不变。
  */
-export function applyWeightReview(prev: WeightState, mode: QuizMode, correct: boolean, now: Date = new Date()): WeightState {
+export function applyWeightReview(prev: WeightState, mode: QuizMode, correct: boolean, now: Date = new Date(), quality: 0 | 1 | 2 = 2): WeightState {
   const atDays = (days: number): Date => new Date(now.getTime() + days * DAY_MINUTES * 60_000);
 
   if (!correct) {
@@ -286,7 +293,8 @@ export function applyWeightReview(prev: WeightState, mode: QuizMode, correct: bo
   }
 
   const spelling = isSpellingMode(mode);
-  const spellStreak = spelling ? prev.spellStreak + 1 : prev.spellStreak;
+  // A-7：quality=1 的拼对不计 s；干脆答对才推进 s。非拼写答对本来就不动 s。
+  const spellStreak = spelling && quality !== 1 ? prev.spellStreak + 1 : prev.spellStreak;
   const reviewStreak = Math.min(prev.reviewStreak + 1, 5);
   let weight = prev.weight;
   // 衰减：s≥3 后，每多一次拼对（即本次使 s 达到 4 及以上）w×0.8，下限 0.1；
