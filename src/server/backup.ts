@@ -1,27 +1,33 @@
 import { db } from "@/db";
 import {
   achievements,
+  buildings,
   dailyStats,
   decks,
   explorationEvents,
   explorations,
+  inventory,
   islandRaids,
   playerQuests,
   players,
   regionProgress,
   reviewLogs,
   studySessions,
+  taskClaims,
   wordProgress,
   words,
 } from "@/db/schema";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type {
+  BackupBuilding,
   BackupExploration,
+  BackupInventoryItem,
   BackupIslandRaid,
   BackupPlayerQuest,
   BackupRegionProgress,
   BackupReviewLog,
   BackupStudySession,
+  BackupTaskClaim,
   BackupWordProgress,
   ProgressBackup,
 } from "@/lib/types";
@@ -35,10 +41,11 @@ export const BACKUP_VERSION = 2;
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 
 /**
- * 导出完整学习进度备份（Issue #14，version 2）：
+ * 导出完整学习进度备份（Issue #14，version 2；Issue #155 补齐攻克模型字段与道具/建筑/任务领取记录）：
  * 玩家档案、全部词库及其单词、SRS 核心进度（wordProgress / reviewLogs /
- * studySessions）、探索与岛屿保卫战进度、区域进度、NPC 任务进度（playerQuests）、
- * 已解锁成就、每日统计。
+ * studySessions，含 #60 攻克模型 weight / spellStreak / reviewStreak / conquered）、
+ * 探索与岛屿保卫战进度、区域进度、NPC 任务进度（playerQuests）、道具（inventory）、
+ * 建筑（buildings）、任务领取记录（taskClaims）、已解锁成就、每日统计。
  * 内容为纯 JSON，可供用户本地保存后恢复。
  */
 export async function exportProgress(): Promise<{ filename: string; content: string; mime: string }> {
@@ -55,6 +62,9 @@ export async function exportProgress(): Promise<{ filename: string; content: str
   const raidRows = await db.select().from(islandRaids).where(eq(islandRaids.userId, uid)).orderBy(asc(islandRaids.day));
   const regionRows = await db.select().from(regionProgress).where(eq(regionProgress.userId, uid)).orderBy(asc(regionProgress.regionKey));
   const questRows = await db.select().from(playerQuests).where(eq(playerQuests.userId, uid)).orderBy(asc(playerQuests.questKey));
+  const inventoryRows = await db.select().from(inventory).where(eq(inventory.userId, uid)).orderBy(asc(inventory.itemKey));
+  const buildingRows = await db.select().from(buildings).where(eq(buildings.userId, uid)).orderBy(asc(buildings.slot));
+  const claimRows = await db.select().from(taskClaims).where(eq(taskClaims.userId, uid)).orderBy(asc(taskClaims.date), asc(taskClaims.taskKey));
 
   const deckById = new Map(deckRows.map((d) => [d.id, d]));
 
@@ -102,6 +112,11 @@ export async function exportProgress(): Promise<{ filename: string; content: str
       wrongCount: p.wrongCount,
       lapses: p.lapses,
       intervalMinutes: p.intervalMinutes,
+      // Issue #155：攻克模型 4 字段（#60），缺了它们恢复后权重/攻克状态会重置
+      weight: p.weight,
+      spellStreak: p.spellStreak,
+      reviewStreak: p.reviewStreak,
+      conquered: p.conquered,
       known: p.known,
       lastReviewedAt: iso(p.lastReviewedAt),
       nextReviewAt: iso(p.nextReviewAt),
@@ -259,6 +274,30 @@ export async function exportProgress(): Promise<{ filename: string; content: str
         claimedAt: iso(q.claimedAt),
       }),
     ),
+    // Issue #155：道具 / 建筑 / 任务领取记录（此前未导出，恢复后全部丢失；
+    // taskClaims 缺失还会让已领取任务可再次领取）
+    inventory: inventoryRows.map(
+      (r): BackupInventoryItem => ({
+        itemKey: r.itemKey,
+        qty: r.qty,
+      }),
+    ),
+    buildings: buildingRows.map(
+      (r): BackupBuilding => ({
+        type: r.type,
+        level: r.level,
+        slot: r.slot,
+        builtAt: r.builtAt.toISOString(),
+        upgradedAt: iso(r.upgradedAt),
+      }),
+    ),
+    taskClaims: claimRows.map(
+      (r): BackupTaskClaim => ({
+        date: r.date,
+        taskKey: r.taskKey,
+        claimedAt: r.claimedAt.toISOString(),
+      }),
+    ),
   };
 
   const safeDate = backup.exportedAt.slice(0, 10);
@@ -276,6 +315,9 @@ export interface ImportSummary {
   islandRaids: number;
   regionProgress: number;
   playerQuests: number;
+  inventory: number;
+  buildings: number;
+  taskClaims: number;
   achievements: number;
   dailyStats: number;
   skippedWordProgress: number;
@@ -287,10 +329,12 @@ export interface ImportSummary {
  *
  * 幂等：同一份备份重复导入不会产生重复行——词库/单词/成就是按自然键去重，
  * 每日统计与区域进度按自然键更新，学习场次与答题记录按内容指纹去重，
- * 探索与保卫战按（区域/日期 + 开始时间）去重。
+ * 探索与保卫战按（区域/日期 + 开始时间）去重，道具/建筑按自然键覆盖写入，
+ * 任务领取记录按自然键去重插入（已领取的不动）。
  * 导入顺序按外键依赖：词库 → 单词 → SRS 进度/场次/记录 → 探索 → 其他进度 → 玩家
  * （玩家放最后：锁顺序要求，见事务末尾注释）。
- * v1 备份（无 SRS 段）仍可导入，缺失的段按空处理。
+ * v1 备份（无 SRS 段）仍可导入，缺失的段按空处理；#155 之前的备份缺攻克模型
+ * 4 字段与 inventory / buildings / taskClaims 三段，同样按缺省值/空处理。
  */
 export async function importProgress(backup: ProgressBackup): Promise<ImportSummary> {
   if (!backup || backup.app !== "word-island") throw new Error("不是 Word Island 的备份文件");
@@ -310,6 +354,9 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
     islandRaids: 0,
     regionProgress: 0,
     playerQuests: 0,
+    inventory: 0,
+    buildings: 0,
+    taskClaims: 0,
     achievements: 0,
     dailyStats: 0,
     skippedWordProgress: 0,
@@ -440,6 +487,11 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
         wrongCount: p.wrongCount,
         lapses: p.lapses,
         intervalMinutes: p.intervalMinutes,
+        // Issue #155：旧备份（#155 之前导出）无这 4 字段，按列缺省值处理
+        weight: p.weight ?? 1,
+        spellStreak: p.spellStreak ?? 0,
+        reviewStreak: p.reviewStreak ?? 0,
+        conquered: p.conquered ?? false,
         known: p.known ?? false,
         lastReviewedAt: p.lastReviewedAt ? new Date(p.lastReviewedAt) : null,
         nextReviewAt: p.nextReviewAt ? new Date(p.nextReviewAt) : null,
@@ -673,6 +725,49 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
         .values(values)
         .onConflictDoUpdate({ target: [playerQuests.userId, playerQuests.questKey], set: values });
       summary.playerQuests += 1;
+    }
+
+    // 13. 道具 / 建筑 / 任务领取记录（Issue #155）：各按自然键幂等恢复。
+    // 道具按 (userId, itemKey) 覆盖数量；建筑按 (userId, slot) 覆盖类型/等级/
+    // 建造与升级时间（恢复语义：与 playerQuests 覆盖 claimedAt 一致，导出时刻的状态为准；
+    // 否则新账号自带的初始小屋 builtAt 会与备份不一致）；任务领取按 (userId, date, taskKey)
+    // 去重插入——已领取的不动，保留最早领取时间，这样恢复后已领任务不会可再次领取。
+    for (const item of backup.inventory ?? []) {
+      const values = { userId: uid, itemKey: item.itemKey, qty: item.qty };
+      await tx
+        .insert(inventory)
+        .values(values)
+        .onConflictDoUpdate({ target: [inventory.userId, inventory.itemKey], set: { qty: item.qty } });
+      summary.inventory += 1;
+    }
+    for (const b of backup.buildings ?? []) {
+      const values = {
+        userId: uid,
+        type: b.type,
+        level: b.level,
+        slot: b.slot,
+        builtAt: new Date(b.builtAt),
+        upgradedAt: b.upgradedAt ? new Date(b.upgradedAt) : null,
+      };
+      await tx
+        .insert(buildings)
+        .values(values)
+        .onConflictDoUpdate({
+          target: [buildings.userId, buildings.slot],
+          set: { type: b.type, level: b.level, builtAt: values.builtAt, upgradedAt: values.upgradedAt },
+        });
+      summary.buildings += 1;
+    }
+    for (const c of backup.taskClaims ?? []) {
+      const values = { userId: uid, date: c.date, taskKey: c.taskKey, claimedAt: new Date(c.claimedAt) };
+      // 评审 nit 1：onConflictDoNothing 跳过已领取的行时不计数，只统计实际插入的行
+      //（与 claimTask 的 .returning({ id }) 模式一致，见 tasks.ts）
+      const inserted = await tx
+        .insert(taskClaims)
+        .values(values)
+        .onConflictDoNothing({ target: [taskClaims.userId, taskClaims.date, taskClaims.taskKey] })
+        .returning({ id: taskClaims.id });
+      if (inserted.length > 0) summary.taskClaims += 1;
     }
 
     // 最后：玩家档案——有则覆盖恢复，无则创建。

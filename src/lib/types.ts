@@ -14,6 +14,11 @@ export interface BackupWordProgress {
   wrongCount: number;
   lapses: number;
   intervalMinutes: number;
+  /** 攻克模型（Issue #60，Issue #155 补进备份）：权重 w、连续拼对 s、复习连续答对 k、是否已攻克；旧备份缺失时按 1 / 0 / 0 / false 处理 */
+  weight?: number;
+  spellStreak?: number;
+  reviewStreak?: number;
+  conquered?: boolean;
   /** 熟悉程度（Issue #98）：known=true 的词永久退出复习；旧备份缺失时按 false 处理 */
   known?: boolean;
   lastReviewedAt: string | null;
@@ -120,6 +125,28 @@ export interface BackupPlayerQuest {
   progress: number;
   target: number;
   claimedAt: string | null;
+}
+
+/** 备份文件里的单件道具：以 itemKey 自然键定位（inventory 有 (userId, itemKey) 唯一索引，Issue #155） */
+export interface BackupInventoryItem {
+  itemKey: string;
+  qty: number;
+}
+
+/** 备份文件里的单座建筑：以 slot 自然键定位（buildings 有 (userId, slot) 唯一索引，Issue #155） */
+export interface BackupBuilding {
+  type: string;
+  level: number;
+  slot: number;
+  builtAt: string;
+  upgradedAt: string | null;
+}
+
+/** 备份文件里的单条任务领取记录：以 (date, taskKey) 自然键定位（taskClaims 有 (userId, date, taskKey) 唯一索引，Issue #155） */
+export interface BackupTaskClaim {
+  date: string;
+  taskKey: string;
+  claimedAt: string;
 }
 
 export type WordStatus = "new" | "learning" | "review" | "mastered";
@@ -482,8 +509,11 @@ export interface StatsData {
  * 以及 explorations（含 events）、islandRaids、regionProgress、playerQuests（NPC 任务进度）；
  * dailyStats 补齐 coinsEarned / xpEarned / bestStreak / articlesRead / readingSeconds；
  * decks 增加 slug（导入时按 slug 匹配词库）、player 增加 lastStudyDate /
- * lastLoginRewardDate。仍未包含：建筑、任务认领（taskClaims）、道具/商城、阅读笔记与投递、
- * 账号与会话、单词发音缓存（这些可重建或与账号绑定，不属于学习进度备份）。
+ * lastLoginRewardDate。Issue #155 在 version 2 内补齐：wordProgress 的攻克模型
+ * 4 字段（weight / spellStreak / reviewStreak / conquered，旧备份缺失时按缺省值处理）、
+ * inventory / buildings / taskClaims 三段（可选段，v1/v2 旧备份缺失时按空处理）。
+ * 仍未包含：商城购买记录（purchases）、阅读笔记与投递、账号与会话、单词发音缓存
+ * （这些可重建或与账号绑定，不属于学习进度备份）。
  */
 export interface ProgressBackup {
   app: string;
@@ -500,6 +530,9 @@ export interface ProgressBackup {
   islandRaids?: BackupIslandRaid[];
   regionProgress?: BackupRegionProgress[];
   playerQuests?: BackupPlayerQuest[];
+  inventory?: BackupInventoryItem[];
+  buildings?: BackupBuilding[];
+  taskClaims?: BackupTaskClaim[];
 }
 
 export interface DashboardData {
