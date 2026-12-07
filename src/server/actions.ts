@@ -357,8 +357,8 @@ export async function importProgressAction(content: string) {
 
 // ---------- 账号 ----------
 
-/** 登录的客户端 IP（#9 IP 维度限流用）：无请求上下文（如测试）时返回 undefined，只按用户名限流。 */
-async function loginClientIp(): Promise<string | undefined> {
+/** 鉴权类 Action 的客户端 IP（#9 登录限流、#162 注册限流用）：无请求上下文（如测试）时返回 undefined，只按其它维度限流。 */
+async function authClientIp(): Promise<string | undefined> {
   try {
     return clientIpFromHeaders(await headers());
   } catch {
@@ -369,7 +369,7 @@ async function loginClientIp(): Promise<string | undefined> {
 export async function loginAction(input: { username: string; password: string }) {
   const parsed = schemas.login.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  const ip = await loginClientIp();
+  const ip = await authClientIp();
   return run(() => loginUser(parsed.data.username, parsed.data.password, { ip }));
 }
 
@@ -382,7 +382,7 @@ export async function loginAction(input: { username: string; password: string })
 export async function adminLoginAction(input: { username: string; password: string }) {
   const parsed = schemas.login.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  const ip = await loginClientIp();
+  const ip = await authClientIp();
   const res = await run(() => loginUser(parsed.data.username, parsed.data.password, { ip }));
   if (!res.ok) return res;
   if (res.data.role !== "admin") return { ok: false, error: "需要管理员权限" } as ActionResult<never>;
@@ -409,7 +409,8 @@ export async function confirmAdminPasswordAction(input: { password: string }) {
 export async function registerAction(input: { username: string; password: string }) {
   const parsed = schemas.register.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  return run(() => registerAndLogin(parsed.data.username, parsed.data.password));
+  const ip = await authClientIp();
+  return run(() => registerAndLogin(parsed.data.username, parsed.data.password, { ip }));
 }
 
 export async function logoutAction() {
