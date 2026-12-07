@@ -3,10 +3,11 @@ import { articleNotes, decks, dictionaryEntries, wordProgress, words } from "@/d
 import { and, asc, desc, eq, gt, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { BUILTIN_DECKS, rowToWord } from "@/data/vocabulary";
 import { parseImport, toCsv, toJson, type ImportFormat, type WordInput } from "@/lib/vocab/parse";
+import { apkgNotesToWords, buildApkg, parseApkg } from "@/lib/vocab/apkg";
 import { normalizeEcdictPos } from "@/lib/vocab/parse-meaning";
 import { parsePastedWords } from "@/lib/vocab/paste";
 import { lemmatize } from "@/lib/reading/text";
-import type { CrossDeckDuplicate, DeckSummary, ImportResult, MatchedWord, PasteMatchResult, WordStatus, WordView } from "@/lib/types";
+import type { ApkgFieldMapping, CrossDeckDuplicate, DeckSummary, ImportResult, MatchedWord, PasteMatchResult, WordStatus, WordView } from "@/lib/types";
 import { normalizeWord } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
 import { ensureSeeded } from "./player";
@@ -480,6 +481,124 @@ export async function matchPastedWords(deckId: number | null, text: string): Pro
   return { ...base, matched, unmatched, duplicates, crossDeckDuplicates };
 }
 
+export interface ApkgMatchResult {
+  /** 映射不明确时为 true：字段名与样本已返回，待用户确认映射后再调一次 */
+  needsMapping: boolean;
+  fields: string[];
+  fieldSamples: Record<string, string[]>;
+  suggestedMapping: ApkgFieldMapping | null;
+  /** 映射确定后才有：与粘贴匹配同一形状的 review 数据，可直接进复核页 */
+  result: PasteMatchResult | null;
+}
+
+/**
+ * Anki .apkg 导入预览（Issue #140）：解析 → 字段映射 → 转词条 → 去重，只预览不写库。
+ * 写入不走这里：确认导入时把已匹配 + 已补齐的词拼成 JSON 调 importWords（与粘贴流程同一出口）。
+ * 去重只按词形精确匹配（不做词元归一）：Anki 词包里 studies / study 常是两个独立卡片，
+ * 按词元去重会误伤；写库时 importWords 同样按精确 key 去重，两处口径一致。
+ */
+export async function matchApkgWords(deckId: number | null, dataBase64: string, mapping?: ApkgFieldMapping | null): Promise<ApkgMatchResult> {
+  const uid = await currentUserId();
+  // 先鉴权再解析：别让未授权请求走到解压 + 写临时 SQLite 这步
+  if (deckId) await ownedDeck(deckId, uid);
+  // Buffer.from(dataBase64, "base64") 对非法 base64 永不抛错，只会产出空/短 buffer，所以这里不用 try/catch
+  const bytes = Buffer.from(dataBase64, "base64");
+  if (bytes.length === 0) throw new Error("文件内容为空");
+  const parsed = parseApkg(bytes);
+  if (!mapping && parsed.needsMapping) {
+    return { needsMapping: true, fields: parsed.fields, fieldSamples: parsed.fieldSamples, suggestedMapping: parsed.suggestedMapping, result: null };
+  }
+  const useMapping = mapping ?? parsed.suggestedMapping;
+  if (!useMapping) throw new Error("无法确定字段映射");
+  const unknown = [useMapping.wordField, useMapping.meaningField, useMapping.exampleField]
+    .filter((f): f is string => !!f)
+    .filter((f) => !parsed.fields.includes(f));
+  if (unknown.length > 0) throw new Error(`映射字段不存在：${unknown.join("、")}`);
+  if (useMapping.wordField === useMapping.meaningField) throw new Error("词和释义不能是同一个字段");
+  if (useMapping.exampleField && (useMapping.exampleField === useMapping.wordField || useMapping.exampleField === useMapping.meaningField)) {
+    throw new Error("例句不能与词或释义是同一个字段");
+  }
+  const rows = apkgNotesToWords(parsed.notes, useMapping);
+  // 跳过非主模型是提示不是错误：不进 errors（第 0 行的错误在复核页会显示成“第 0 行”）
+  const notices: string[] = [];
+  if (parsed.skippedOtherModels > 0) {
+    notices.push(`跳过 ${parsed.skippedOtherModels} 条非主模型的笔记（v1 只导入笔记最多的模型）`);
+  }
+  const base = {
+    errors: rows.errors,
+    notices,
+    truncated: parsed.truncated,
+    duplicatesInBatch: rows.duplicatesInBatch,
+    validCount: rows.matched.length + rows.unmatched.length + rows.duplicatesInBatch,
+  };
+  if (rows.matched.length === 0 && rows.unmatched.length === 0) {
+    return {
+      needsMapping: false,
+      fields: parsed.fields,
+      fieldSamples: parsed.fieldSamples,
+      suggestedMapping: parsed.suggestedMapping,
+      result: { ...base, matched: [], unmatched: [], duplicates: [], crossDeckDuplicates: [] },
+    };
+  }
+  // 与目标词库去重（精确 key）；deckId 为空 = 新建词库，跳过这步
+  const duplicates: string[] = [];
+  let candidates = [...rows.matched.map((m) => m.word), ...rows.unmatched];
+  if (deckId) {
+    const existing = await db.select({ key: words.wordKey }).from(words).where(eq(words.deckId, deckId));
+    const existingKeys = new Set(existing.map((e) => e.key));
+    const kept: string[] = [];
+    for (const w of candidates) {
+      if (existingKeys.has(normalizeWord(w))) duplicates.push(w);
+      else kept.push(w);
+    }
+    candidates = kept;
+  }
+  // 用户全部本地词库命中：命中者进 crossDeckDuplicates，不再进“已匹配”。
+  // 注意与粘贴流程（Issue #112）不同：这里只按词形精确 key 查，不查词元——
+  // apkg 包里的 studies 在别库已有 study 时不会命中，会当新词导入（函数头注释已说明取舍）。
+  const crossDeckDuplicates: CrossDeckDuplicate[] = [];
+  const matchCandidates: string[] = [];
+  if (candidates.length > 0) {
+    const keys = [...new Set(candidates.map((w) => normalizeWord(w)).filter(Boolean))];
+    const userWordRows = await db
+      .select({ wordKey: words.wordKey, deckId: words.deckId, deckName: decks.name })
+      .from(words)
+      .innerJoin(decks, eq(decks.id, words.deckId))
+      .where(and(eq(words.userId, uid), inArray(words.wordKey, keys)))
+      .orderBy(asc(words.id));
+    const userWordByKey = new Map<string, { deckId: number; deckName: string }>();
+    for (const r of userWordRows) {
+      if (!userWordByKey.has(r.wordKey)) userWordByKey.set(r.wordKey, { deckId: r.deckId, deckName: r.deckName });
+    }
+    for (const w of candidates) {
+      const hit = userWordByKey.get(normalizeWord(w));
+      if (hit) crossDeckDuplicates.push({ word: w, deckId: hit.deckId, deckName: hit.deckName });
+      else matchCandidates.push(w);
+    }
+  }
+  const matchedByWord = new Map(rows.matched.map((m) => [normalizeWord(m.word), m]));
+  const matched: MatchedWord[] = [];
+  const unmatched: string[] = [];
+  for (const w of matchCandidates) {
+    const m = matchedByWord.get(normalizeWord(w));
+    if (m) matched.push({ ...m, source: "apkg" });
+    else unmatched.push(w);
+  }
+  return {
+    needsMapping: false,
+    fields: parsed.fields,
+    fieldSamples: parsed.fieldSamples,
+    suggestedMapping: parsed.suggestedMapping,
+    result: { ...base, matched, unmatched, duplicates, crossDeckDuplicates },
+  };
+}
+
+/** 导出文件名消毒：非法字符 + 控制字符都换成 _，并截断防超长（CSV/JSON 与 .apkg 共用）。截断按码点计，避免劈开代理对（如 emoji）。 */
+function safeDeckFileName(name: string): string {
+  const cleaned = name.replace(/[\\/:*?"<>|]/g, "_").replace(/[\u0000-\u001f\u007f]/g, "_");
+  return [...cleaned].slice(0, 100).join("") || "deck";
+}
+
 export async function exportDeck(deckId: number, format: ImportFormat): Promise<{ filename: string; content: string; mime: string }> {
   const uid = await currentUserId();
   const deck = await ownedDeck(deckId, uid);
@@ -493,11 +612,34 @@ export async function exportDeck(deckId: number, format: ImportFormat): Promise<
     translation: r.translation,
     difficulty: r.difficulty,
   }));
-  const safeName = deck.name.replace(/[\\/:*?"<>|]/g, "_");
+  const safeName = safeDeckFileName(deck.name);
   if (format === "json") {
     return { filename: `${safeName}.json`, content: toJson(items), mime: "application/json" };
   }
   return { filename: `${safeName}.csv`, content: `\uFEFF${toCsv(items)}`, mime: "text/csv" };
+}
+
+/**
+ * 导出词库为 Anki .apkg（Issue #140）：词 + 释义 + 例句，不带媒体、不带 SRS 进度
+ * （Anki 里按新卡片算）。空词库抛错——Anki 要求词包至少一张卡片。
+ * 返回 base64（Server Action 只能传可序列化数据），客户端解码后下载。
+ */
+export async function exportDeckApkg(deckId: number): Promise<{ filename: string; contentBase64: string; mime: string }> {
+  const uid = await currentUserId();
+  const deck = await ownedDeck(deckId, uid);
+  const rows = await db.select().from(words).where(eq(words.deckId, deckId)).orderBy(asc(words.id));
+  const items: WordInput[] = rows.map((r) => ({
+    word: r.word,
+    phonetic: r.phonetic,
+    pos: r.pos,
+    meaning: r.meaning,
+    example: r.example,
+    translation: r.translation,
+    difficulty: r.difficulty,
+  }));
+  const safeName = safeDeckFileName(deck.name);
+  const bytes = buildApkg(deck.name, items);
+  return { filename: `${safeName}.apkg`, contentBase64: Buffer.from(bytes).toString("base64"), mime: "application/octet-stream" };
 }
 
 /** 生成可分享的词库内容：带名称与版本标记的 JSON，对方可在「导入」时粘贴 */

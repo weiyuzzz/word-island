@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, FileUp, Sparkles, Upload } from "lucide-react";
-import type { DeckSummary, ImportResult, MatchedWord, PasteMatchResult, WordExample } from "@/lib/types";
+import type { ApkgFieldMapping, DeckSummary, ImportResult, MatchedWord, PasteMatchResult, WordExample } from "@/lib/types";
 import { CSV_TEMPLATE, detectFormat, parseImport, type ImportFormat, type WordInput } from "@/lib/vocab/parse";
 import { joinMeaning, parseMeaning, type MeaningSegment } from "@/lib/vocab/parse-meaning";
 import { PASTE_MAX_WORDS } from "@/lib/vocab/paste";
 import { cn, normalizeWord } from "@/lib/utils";
-import { checkCrossDeckDuplicatesAction, generateExamplesAction, importWordsAction, matchPastedWordsAction } from "@/server/actions";
+import { checkCrossDeckDuplicatesAction, generateExamplesAction, importWordsAction, matchPastedWordsAction, parseApkgAction } from "@/server/actions";
 import { Button, Modal, useToast } from "../ui";
 import { ExampleSentences } from "./example-sentences";
 import { formatMeaningInline } from "./meaning-lines";
@@ -29,6 +29,7 @@ interface Props {
 const SOURCE_LABEL: Record<MatchedWord["source"], string> = {
   builtin: "内置词表",
   ecdict: "ECDICT",
+  apkg: "Anki",
 };
 
 interface PendingRow {
@@ -100,12 +101,31 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
   const fileRef = useRef<HTMLInputElement>(null);
 
   // ---- 批量粘贴自动匹配（Issue #97） ----
-  const [step, setStep] = useState<"input" | "review">("input");
+  const [step, setStep] = useState<"input" | "mapping" | "review">("input");
   const [pasteText, setPasteText] = useState("");
   const [match, setMatch] = useState<PasteMatchResult | null>(null);
   const [matchedRows, setMatchedRows] = useState<MatchedRow[]>([]);
   const [pendingRows, setPendingRows] = useState<PendingRow[]>([]);
   const pasteLines = useMemo(() => pasteText.split(/\r\n|\r|\n/).filter((l) => l.trim() !== "").length, [pasteText]);
+
+  // ---- Anki .apkg 导入（Issue #140）：映射不明确时让用户确认一次 ----
+  /** 映射确认页数据：词包字段名、每字段样本、建议映射 */
+  const [apkgMapping, setApkgMapping] = useState<{ fields: string[]; samples: Record<string, string[]>; suggested: ApkgFieldMapping } | null>(null);
+  const [mapWord, setMapWord] = useState("");
+  const [mapMeaning, setMapMeaning] = useState("");
+  const [mapExample, setMapExample] = useState("");
+  /** 待确认映射的 .apkg 文件内容（base64），确认后随映射一起再调一次解析 */
+  const apkgDataRef = useRef<string | null>(null);
+  /** .apkg 解析请求序号：两次选包乱序回包时只认最新一次，旧响应直接丢弃 */
+  const apkgSeqRef = useRef(0);
+  /** 清掉映射确认页的 state（自信路径直接进复核页时也要清，别留陈旧映射） */
+  const clearApkgMappingState = () => {
+    setApkgMapping(null);
+    setMapWord("");
+    setMapMeaning("");
+    setMapExample("");
+    apkgDataRef.current = null;
+  };
 
   // ---- AI 补齐例句（Issue #137） ----
   /** 正在批量补齐 */
@@ -147,11 +167,82 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
   const onFile = async (file: File | undefined) => {
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) return toast({ kind: "error", title: "文件过大（限制 5MB）" });
+    if (file.name.toLowerCase().endsWith(".apkg")) return onApkgFile(file);
     const content = await file.text();
     setFileName(file.name);
     setFormat(detectFormat(content, file.name));
     setText(content);
     setResult(null);
+  };
+
+  /** Anki .apkg（Issue #140）：读成 base64 调服务端解析；映射明确直接进复核页，不明确先确认映射。 */
+  const onApkgFile = async (file: File) => {
+    const deckId = target === "new" ? null : Number(target);
+    if (!deckId && !newName.trim()) return toast({ kind: "error", title: "请输入新词库名称" });
+    // 进 apkg 流程先清掉旧的文本预览/匹配 state，别让失败时旧 CSV 预览还留在界面上
+    setText("");
+    setResult(null);
+    setMatch(null);
+    setMatchedRows([]);
+    setPendingRows([]);
+    setFileName(file.name);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = "";
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    const dataBase64 = btoa(binary);
+    const seq = ++apkgSeqRef.current;
+    startTransition(async () => {
+      const res = await parseApkgAction({ deckId, dataBase64 });
+      if (seq !== apkgSeqRef.current) return;
+      if (!res.ok) return toast({ kind: "error", title: res.error });
+      const data = res.data;
+      if (data.needsMapping) {
+        if (!data.suggestedMapping) return toast({ kind: "error", title: "这个词包没有可识别的字段" });
+        apkgDataRef.current = dataBase64;
+        setApkgMapping({ fields: data.fields, samples: data.fieldSamples, suggested: data.suggestedMapping });
+        setMapWord(data.suggestedMapping.wordField);
+        setMapMeaning(data.suggestedMapping.meaningField);
+        setMapExample(data.suggestedMapping.exampleField ?? "");
+        setStep("mapping");
+        return;
+      }
+      if (!data.result || (data.result.matched.length === 0 && data.result.unmatched.length === 0)) {
+        // 全是重复词也要进复核页：让用户看到“已在词库跳过 N”的清单，而不是只报没有可导入的词
+        const hasSkips = !!data.result && (data.result.duplicates.length > 0 || data.result.crossDeckDuplicates.length > 0);
+        if (!hasSkips) {
+          const firstErr = data.result?.errors[0];
+          return toast({ kind: "error", title: "没有可导入的有效单词", description: firstErr ? (firstErr.line > 0 ? `第 ${firstErr.line} 行：${firstErr.reason}` : firstErr.reason) : undefined });
+        }
+      }
+      clearApkgMappingState();
+      enterReview(data.result!);
+    });
+  };
+
+  /** 映射确认页「确认并预览」：带用户选的映射再解析一次，进复核页。 */
+  const confirmApkgMapping = () => {
+    if (!mapWord || !mapMeaning) return toast({ kind: "error", title: "请先选好词和释义对应的字段" });
+    if (mapWord === mapMeaning) return toast({ kind: "error", title: "词和释义不能选同一个字段" });
+    if (mapExample && (mapExample === mapWord || mapExample === mapMeaning)) return toast({ kind: "error", title: "例句不能与词或释义选同一个字段" });
+    const dataBase64 = apkgDataRef.current;
+    if (!dataBase64) return toast({ kind: "error", title: "文件已失效，请重新选择 .apkg 文件" });
+    const deckId = target === "new" ? null : Number(target);
+    const seq = ++apkgSeqRef.current;
+    startTransition(async () => {
+      const res = await parseApkgAction({ deckId, dataBase64, mapping: { wordField: mapWord, meaningField: mapMeaning, exampleField: mapExample || null } });
+      if (seq !== apkgSeqRef.current) return;
+      if (!res.ok) return toast({ kind: "error", title: res.error });
+      if (!res.data.result || (res.data.result.matched.length === 0 && res.data.result.unmatched.length === 0)) {
+        const hasSkips = !!res.data.result && (res.data.result.duplicates.length > 0 || res.data.result.crossDeckDuplicates.length > 0);
+        if (!hasSkips) {
+          const firstErr = res.data.result?.errors[0];
+          return toast({ kind: "error", title: "没有可导入的有效单词", description: firstErr ? (firstErr.line > 0 ? `第 ${firstErr.line} 行：${firstErr.reason}` : firstErr.reason) : undefined });
+        }
+      }
+      clearApkgMappingState();
+      enterReview(res.data.result!);
+    });
   };
 
   const submit = () => {
@@ -170,6 +261,18 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
     });
   };
 
+  /** 进入复核页（粘贴匹配与 .apkg 导入共用）：已匹配行可逐条改，待补充行需补中文意思。 */
+  const enterReview = (m: PasteMatchResult) => {
+    setMatch(m);
+    setMatchedRows(m.matched.map((r) => ({ ...r, segments: toEditableSegments(r.meaning) })));
+    setPendingRows(m.unmatched.map((word) => ({ word, meaning: "", example: "", translation: "" })));
+    setFillProgress(null);
+    setFillFailed([]);
+    setFilledExamples({});
+    setAiFilledKeys(new Set());
+    setStep("review");
+  };
+
   /** 粘贴流程「下一步」：后端校验 + 自动匹配，只预览不写库。
    * textArg 供采集箱自动匹配用（state 里的 pasteText 在 effect 里还是旧值，
    * 必须直接传文本，不读 state）。 */
@@ -185,14 +288,7 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
       if (m.matched.length === 0 && m.unmatched.length === 0) {
         return toast({ kind: "error", title: "没有可匹配的有效单词", description: m.errors[0] ? `第 ${m.errors[0].line} 行：${m.errors[0].reason}` : undefined });
       }
-      setMatch(m);
-      setMatchedRows(m.matched.map((r) => ({ ...r, segments: toEditableSegments(r.meaning) })));
-      setPendingRows(m.unmatched.map((word) => ({ word, meaning: "", example: "", translation: "" })));
-      setFillProgress(null);
-      setFillFailed([]);
-      setFilledExamples({});
-      setAiFilledKeys(new Set());
-      setStep("review");
+      enterReview(m);
     });
   };
 
@@ -370,12 +466,19 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
   const reset = () => {
     setText("");
     setFileName(null);
+    // file input 的值也要清，否则导入完再选同一个文件不会触发 onChange
+    if (fileRef.current) fileRef.current.value = "";
     setResult(null);
     setNewName("");
     setPasteText("");
     setMatch(null);
     setMatchedRows([]);
     setPendingRows([]);
+    setApkgMapping(null);
+    setMapWord("");
+    setMapMeaning("");
+    setMapExample("");
+    apkgDataRef.current = null;
     setFilling(false);
     setFillProgress(null);
     setFillFailed([]);
@@ -419,9 +522,18 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
               确认导入
             </Button>
           </div>
+        ) : step === "mapping" ? (
+          <div className="flex items-center justify-between gap-2">
+            <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />} onClick={() => setStep("input")} disabled={pending}>
+              返回
+            </Button>
+            <Button icon={<ArrowRight className="h-4 w-4" />} loading={pending} disabled={!mapWord || !mapMeaning || mapWord === mapMeaning || (mapExample !== "" && (mapExample === mapWord || mapExample === mapMeaning))} onClick={confirmApkgMapping}>
+              确认并预览
+            </Button>
+          </div>
         ) : (
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-slate-400">{preview ? `识别到 ${preview.items.length} 个有效单词` : "支持 CSV / JSON"}</span>
+            <span className="text-xs text-slate-400">{preview ? `识别到 ${preview.items.length} 个有效单词` : "支持 CSV / JSON / Anki .apkg"}</span>
             <Button icon={<Upload className="h-4 w-4" />} loading={pending} disabled={!preview || preview.items.length === 0} onClick={submit}>
               导入
             </Button>
@@ -480,6 +592,11 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
             {match.duplicatesInBatch > 0 && <span className="text-slate-500">批量内重复 {match.duplicatesInBatch}</span>}
             {match.truncated > 0 && <span className="text-coral-500">超过 {PASTE_MAX_WORDS} 上限，已截掉 {match.truncated} 个</span>}
             {match.errors.length > 0 && <span className="text-coral-500">格式错误 {match.errors.length} 行</span>}
+            {match.notices?.map((n, i) => (
+              <span key={i} className="text-slate-500">
+                {n}
+              </span>
+            ))}
           </div>
           {match.errors.length > 0 && (
             <ul className="max-h-24 space-y-0.5 overflow-y-auto rounded-2xl border border-coral-100 bg-coral-50/50 p-3 text-xs text-coral-600">
@@ -597,6 +714,53 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
           </div>
           <p className="text-xs text-slate-400">只导入已匹配 + 已补齐（填了中文意思）的词；待补充里没填意思的词本次不导入，可重新粘贴再导。</p>
         </div>
+      ) : step === "mapping" && apkgMapping ? (
+        <div className="space-y-4 py-1">
+          <p className="text-sm text-slate-600">这个词包的字段名没法直接对应，请确认一次哪个字段是词、哪个是释义（例句可选，只导文字，不导媒体/音频）：</p>
+          <div className="rounded-2xl border border-slate-100 bg-slate-50 p-3 text-xs text-slate-600">
+            {apkgMapping.fields.map((f) => (
+              <div key={f} className="flex gap-2 py-0.5">
+                <span className="w-24 shrink-0 font-semibold text-slate-700">{f}</span>
+                <span className="truncate">{apkgMapping.samples[f]?.[0] ?? "（空）"}</span>
+              </div>
+            ))}
+          </div>
+          <div className="space-y-3">
+            <label className="block text-sm font-medium">
+              词 *
+              <select value={mapWord} onChange={(e) => setMapWord(e.target.value)} className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm">
+                {apkgMapping.fields.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
+              释义 *
+              <select value={mapMeaning} onChange={(e) => setMapMeaning(e.target.value)} className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm">
+                {apkgMapping.fields.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
+              例句（可选）
+              <select value={mapExample} onChange={(e) => setMapExample(e.target.value)} className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm">
+                <option value="">不导入例句</option>
+                {apkgMapping.fields.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {mapWord && mapWord === mapMeaning && <p className="text-xs font-medium text-coral-500">词和释义不能选同一个字段。</p>}
+          {mapExample && (mapExample === mapWord || mapExample === mapMeaning) && <p className="text-xs font-medium text-coral-500">例句不能与词或释义选同一个字段。</p>}
+        </div>
       ) : (
         <div className="space-y-4 py-1">
           <div>
@@ -625,7 +789,7 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
                 ))}
               </div>
             </div>
-            <input ref={fileRef} type="file" accept=".csv,.json,text/csv,application/json" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
+            <input ref={fileRef} type="file" accept=".csv,.json,.apkg,text/csv,application/json" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
@@ -637,7 +801,7 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
               className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-sm text-slate-500 transition hover:border-ocean-300 hover:bg-ocean-50"
             >
               <FileUp className="h-5 w-5" />
-              {fileName ? `已选择：${fileName}` : "点击选择或拖入 .csv / .json 文件"}
+              {fileName ? `已选择：${fileName}` : "点击选择或拖入 .csv / .json / .apkg 文件"}
             </button>
             <textarea
               value={text}

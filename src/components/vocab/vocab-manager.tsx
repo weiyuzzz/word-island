@@ -9,7 +9,7 @@ import { BUILTIN_DECKS } from "@/data/vocabulary";
 import type { ImportFormat, WordInput } from "@/lib/vocab/parse";
 import { parseMeaning } from "@/lib/vocab/parse-meaning";
 import { cn, formatRelativeTime, percent } from "@/lib/utils";
-import { addWordAction, audioStatsAction, backfillAudioAction, checkCrossDeckDuplicatesAction, createDeckAction, deleteDeckAction, deleteWordAction, exportDeckAction, generateExamplesAction, getWordsAction, listDecksAction, listInboxAction, restoreBuiltinDeckAction, shareDeckAction, updateWordAction } from "@/server/actions";
+import { addWordAction, audioStatsAction, backfillAudioAction, checkCrossDeckDuplicatesAction, createDeckAction, deleteDeckAction, deleteWordAction, exportDeckAction, exportDeckApkgAction, generateExamplesAction, getWordsAction, listDecksAction, listInboxAction, restoreBuiltinDeckAction, shareDeckAction, updateWordAction } from "@/server/actions";
 import { Button, Card, EmptyState, Modal, Pill, ProgressBar, STATUS_TONE, SpeakButton, useToast } from "../ui";
 import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 import { ImportDialog } from "./import-dialog";
@@ -29,6 +29,20 @@ const EMPTY_FORM: WordInput = { word: "", phonetic: "", pos: "", meaning: "", ex
 
 function download(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 下载 base64 编码的二进制文件（Issue #140：.apkg 导出）。 */
+function downloadBase64(filename: string, contentBase64: string, mime: string) {
+  const bytes = Uint8Array.from(atob(contentBase64), (c) => c.charCodeAt(0));
+  const blob = new Blob([bytes], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -221,6 +235,17 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
       const res = await exportDeckAction(deck.id, format);
       if (!res.ok) return toast({ kind: "error", title: res.error });
       download(res.data.filename, res.data.content, res.data.mime);
+      toast({ kind: "success", title: `已导出 ${res.data.filename}` });
+    });
+  };
+
+  /** 导出 Anki .apkg（Issue #140）：词 + 释义 + 例句，不带媒体、不带 SRS 进度。 */
+  const exportDeckApkg = () => {
+    if (!deck) return;
+    startTransition(async () => {
+      const res = await exportDeckApkgAction(deck.id);
+      if (!res.ok) return toast({ kind: "error", title: res.error });
+      downloadBase64(res.data.filename, res.data.contentBase64, res.data.mime);
       toast({ kind: "success", title: `已导出 ${res.data.filename}` });
     });
   };
@@ -438,6 +463,9 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
                   </Button>
                   <Button size="sm" variant="secondary" icon={<Download className="h-4 w-4" />} onClick={() => exportDeck("json")} disabled={pending}>
                     JSON
+                  </Button>
+                  <Button size="sm" variant="secondary" icon={<Download className="h-4 w-4" />} onClick={exportDeckApkg} disabled={pending}>
+                    Anki
                   </Button>
                   {isCustom && <Button size="sm" variant="secondary" icon={<Share2 className="h-4 w-4" />} onClick={shareCustomDeck} disabled={pending}>分享</Button>}
                   <Button size="sm" variant="ghost" aria-label={isCustom ? "删除词库" : "删除词书"} title={isCustom ? "删除词库" : "删除词书（含进度，详见删除确认说明）"} icon={<Trash2 className="h-4 w-4 text-coral-500" />} onClick={removeDeck} />
