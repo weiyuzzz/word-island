@@ -432,7 +432,7 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
   const pct = Math.round(((currentParagraph + 1) / paragraphs.length) * 100);
 
   return (
-    <div className="mx-auto max-w-[65ch]" onMouseUp={captureSelection} onTouchEnd={captureSelection}>
+    <div className="mx-auto max-w-[65ch] lg:max-w-[75ch]" onMouseUp={captureSelection} onTouchEnd={captureSelection}>
       {/* 头部 */}
       <div className="mb-6">
         <Link href={book ? "/reading?tab=bookshelf" : "/reading"} className="inline-flex items-center gap-1 text-sm text-slate-500 transition hover:text-ocean-600">
