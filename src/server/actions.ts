@@ -3,7 +3,8 @@
 import { cookies, headers } from "next/headers";
 import type { ActionResult } from "@/lib/types";
 import type { ImportFormat, WordInput } from "@/lib/vocab/parse";
-import { claimLoginReward, updateDailyGoal } from "./dashboard";
+import { claimLoginReward, getStats, updateDailyGoal } from "./dashboard";
+import { buildShareCardData } from "@/lib/share-card";
 import { buildAt, buyTheme, claimIsleReward, lighthouseCheckIn, moveBuilding, placeFromInventory, removeBuilding, upgradeBuilding, windmillHarvest } from "./island";
 import { getRaidDetail, resolveRaidWave } from "./island-raid";
 import { createSession, finishSession, restoreKnownWord, selfAssess, setFamiliarity, submitAnswer } from "./study";
@@ -57,6 +58,7 @@ import {
   setBookNoteFamiliarity,
 } from "./books";
 import { importManualArticle, ingestNews, ingestSource } from "./reading-source";
+import { canCurrentUserReadArticle, importUserArticleFromFile, importUserArticleFromText, importUserArticleFromUrl } from "./user-articles";
 import { sanitizeError, schemas } from "./validate";
 import { clientIpFromHeaders } from "./rate-limit";
 
@@ -123,6 +125,11 @@ export async function updateDailyGoalAction(goal: number) {
   const parsed = schemas.updateDailyGoal.safeParse(goal);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
   return run(() => updateDailyGoal(parsed.data));
+}
+
+/** 打卡分享卡（Issue #139）：只读——取统计页同一份 getStats()，算今日打卡数据。 */
+export async function getTodayShareCardDataAction() {
+  return run(async () => buildShareCardData(await getStats()));
 }
 
 // ---------- 岛屿 ----------
@@ -350,8 +357,8 @@ export async function importProgressAction(content: string) {
 
 // ---------- 账号 ----------
 
-/** 登录的客户端 IP（#9 IP 维度限流用）：无请求上下文（如测试）时返回 undefined，只按用户名限流。 */
-async function loginClientIp(): Promise<string | undefined> {
+/** 鉴权类 Action 的客户端 IP（#9 登录限流、#162 注册限流用）：无请求上下文（如测试）时返回 undefined，只按其它维度限流。 */
+async function authClientIp(): Promise<string | undefined> {
   try {
     return clientIpFromHeaders(await headers());
   } catch {
@@ -362,7 +369,7 @@ async function loginClientIp(): Promise<string | undefined> {
 export async function loginAction(input: { username: string; password: string }) {
   const parsed = schemas.login.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  const ip = await loginClientIp();
+  const ip = await authClientIp();
   return run(() => loginUser(parsed.data.username, parsed.data.password, { ip }));
 }
 
@@ -375,7 +382,7 @@ export async function loginAction(input: { username: string; password: string })
 export async function adminLoginAction(input: { username: string; password: string }) {
   const parsed = schemas.login.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  const ip = await loginClientIp();
+  const ip = await authClientIp();
   const res = await run(() => loginUser(parsed.data.username, parsed.data.password, { ip }));
   if (!res.ok) return res;
   if (res.data.role !== "admin") return { ok: false, error: "需要管理员权限" } as ActionResult<never>;
@@ -402,7 +409,8 @@ export async function confirmAdminPasswordAction(input: { password: string }) {
 export async function registerAction(input: { username: string; password: string }) {
   const parsed = schemas.register.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  return run(() => registerAndLogin(parsed.data.username, parsed.data.password));
+  const ip = await authClientIp();
+  return run(() => registerAndLogin(parsed.data.username, parsed.data.password, { ip }));
 }
 
 export async function logoutAction() {
@@ -485,7 +493,13 @@ export async function saveHighlightAction(input: {
 }) {
   const parsed = schemas.saveHighlight.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  return run(() => saveHighlight(parsed.data));
+  return run(async () => {
+    // Issue #125：reading.ts 的 saveHighlight 只按 articleId 取段落、不验归属；
+    // 他人导入文章也在同一张表，必须在这里先验可读，否则 B 能给 A 的文章加高亮。
+    // 不存在 / 他人文章一律报“文章不存在”，不透露归属。
+    if (!(await canCurrentUserReadArticle(parsed.data.articleId))) throw new Error("文章不存在");
+    return saveHighlight(parsed.data);
+  });
 }
 
 export async function removeHighlightAction(id: number) {
@@ -509,7 +523,13 @@ export async function saveNoteAction(
 ) {
   const parsed = schemas.saveNote.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  return run(() => saveNote(parsed.data));
+  return run(async () => {
+    // Issue #125：与 saveHighlightAction 同理——saveNote 不验归属，且笔记库
+    // 按笔记 userId 反查文章标题；不守在这里，B 用 A 的文章 id 写笔记就能
+    // 在自己的 /notes 库里看到 A 文章的标题（startOffset=0 可绕过摘录校验）。
+    if (!(await canCurrentUserReadArticle(parsed.data.articleId))) throw new Error("文章不存在");
+    return saveNote(parsed.data);
+  });
 }
 
 export async function noteFamiliarityAction(ids: number[], familiarity: string) {
@@ -574,6 +594,26 @@ export async function ingestArticlesAction(source: "conversation" | "guardian" |
     if (parsed.data === "news") return ingestNews();
     return ingestSource(parsed.data);
   });
+}
+
+// ---------- 用户导入文章（Issue #125；登录用户可用，无需管理员） ----------
+
+export async function importUserArticleTextAction(input: { title: string; text: string }) {
+  const parsed = schemas.importUserArticleText.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => importUserArticleFromText(parsed.data));
+}
+
+export async function importUserArticleUrlAction(url: string) {
+  const parsed = schemas.importUserArticleUrl.safeParse(url);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => importUserArticleFromUrl(parsed.data));
+}
+
+export async function importUserArticleFileAction(input: { filename: string; title?: string; text: string }) {
+  const parsed = schemas.importUserArticleFile.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => importUserArticleFromFile(parsed.data));
 }
 
 // ---------- 书架（Issue #126，独立通道，不占每日文章名额） ----------

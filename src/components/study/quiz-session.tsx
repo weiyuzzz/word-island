@@ -7,7 +7,9 @@ import type { AnswerResult, ClientQuestion, ClientSession, SessionSummary } from
 import { MODE_META, STATUS_META } from "@/lib/game/srs";
 import { cn, findWordInSentence, formatRelativeTime } from "@/lib/utils";
 import { initialStudyProgress, type StudyProgress } from "@/lib/study-resume";
-import { answerAction, finishSessionAction, selfAssessAction, setFamiliarityAction } from "@/server/actions";
+import { answerAction, finishSessionAction, getTodayShareCardDataAction, selfAssessAction, setFamiliarityAction } from "@/server/actions";
+import { ShareCheckinCardButton } from "../share-checkin-card-button";
+import type { ShareCardData } from "@/lib/share-card";
 import { Button, Card, CoinIcon, FamiliarityTag, Pill, ProgressBar, Ring, STATUS_TONE, SpeakButton, speak, useImmersive, useToast } from "../ui";
 import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 
@@ -425,6 +427,8 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
   const [usedHint, setUsedHint] = useState(restored.usedHint);
   const [result, setResult] = useState<AnswerResult | null>(restored.result);
   const [summary, setSummary] = useState<SessionSummary | null>(restored.summary);
+  /** 打卡分享卡（Issue #139）：结算后从服务端取今日统计（与统计页同源） */
+  const [shareCardData, setShareCardData] = useState<ShareCardData | null>(null);
   const [earned, setEarned] = useState(restored.earned);
   const [sessionStreak, setSessionStreak] = useState(restored.sessionStreak);
   const [pending, startTransition] = useTransition();
@@ -645,6 +649,23 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
     return `${q.firstLetter ?? ""}${"_ ".repeat(Math.max(0, (q.length ?? 1) - 1))}`.trim();
   }, [q, usedHint]);
 
+  // 打卡分享卡（Issue #139）：进入结算页时取一次今日统计（与统计页同源，
+  // 不是本节课的数字）；失败时静默——分享按钮不出现，不阻塞结算页。
+  // 断点恢复直接进结算页时同样触发（phase 初始即 summary）。
+  const shareCardLoadedRef = useRef(false);
+  useEffect(() => {
+    if (phase !== "summary" || !summary || shareCardLoadedRef.current) return;
+    shareCardLoadedRef.current = true;
+    (async () => {
+      try {
+        const res = await getTodayShareCardDataAction();
+        if (res?.ok) setShareCardData(res.data);
+      } catch {
+        // 分享数据取不到时不打扰用户，只是不显示分享按钮
+      }
+    })();
+  }, [phase, summary]);
+
   // ---------- Summary ----------
   if (phase === "summary" && summary) {
     const pct = Math.round(summary.accuracy * 100);
@@ -756,6 +777,11 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
             <House className="h-5 w-5" /> 返回首页
           </Link>
         </div>
+        {shareCardData && (
+          <div className="flex justify-center">
+            <ShareCheckinCardButton data={shareCardData} size="md" />
+          </div>
+        )}
       </div>
     );
   }

@@ -55,6 +55,29 @@ export const LOGIN_IP_MAX_FAILED_ATTEMPTS = 20;
 export const LOGIN_LOCKOUT_WINDOW_MS = 15 * 60_000;
 export const LOGIN_RATE_LIMIT_MESSAGE = "登录失败次数过多，请 15 分钟后再试";
 
+/**
+ * 管理员二次确认限流（Issue #161）：与登录限流同阈值（连续失败 5 次后
+ * 锁定 15 分钟），但 key 只按管理员 userId 计，不含 IP 维度：
+ * - 攻击者已持有管理员会话 token，IP 维度防不住“同一会话换 IP 猜”，
+ *   反而会在 NAT 后连累其他管理员/用户；
+ * - 同一管理员多会话共享计数，换会话也绕不过锁定。
+ * 锁定期间直接抛限流错误，不取密码哈希、不跑 scrypt；锁定期间的试探
+ * 不记数、不延长锁定（锁定时长固定为窗口长度）。
+ */
+export const ADMIN_CONFIRM_MAX_FAILED_ATTEMPTS = LOGIN_MAX_FAILED_ATTEMPTS;
+export const ADMIN_CONFIRM_LOCKOUT_WINDOW_MS = LOGIN_LOCKOUT_WINDOW_MS;
+export const ADMIN_CONFIRM_RATE_LIMIT_MESSAGE = "二次确认失败次数过多，请 15 分钟后再试";
+/**
+ * 注册限流（#162）：同一出口 IP 每小时最多注册 REGISTER_IP_MAX_ATTEMPTS 次，
+ * 防单 IP 批量建号（每账号一套词库副本 + 会话行，还会放大 TTS 表滥用）。
+ * 正常用户一生只注册一次，10 次/小时不影响正常注册；每次注册尝试都计一次
+ * （含用户名重复/格式错误），避免用无效请求反复试探烧掉 DB 资源。
+ * 无真实 IP 时不限流（与登录 IP 维度同款约定，避免无头请求共用一个键）。
+ */
+export const REGISTER_IP_MAX_ATTEMPTS = 10;
+export const REGISTER_IP_WINDOW_MS = 60 * 60_000;
+export const REGISTER_RATE_LIMIT_MESSAGE = "注册过于频繁，请 1 小时后再试";
+
 export const AI_QUOTA_EXCEEDED_MESSAGE = "今日 AI 解析次数已用完，请明天再试";
 export const TTS_RATE_LIMIT_MESSAGE = "请求过于频繁，请稍后再试";
 /** 采集箱写入（Issue #115）：每用户每分钟上限。Collect 同步是低频操作，正常使用远低于此值。 */
@@ -160,8 +183,12 @@ export const inboxUserLimiter = createSlidingWindowLimiter(INBOX_USER_LIMIT_PER_
 /** 登录失败计数：按用户名（5 次 / 15 分钟）与按 IP（20 次 / 15 分钟）各一个。 */
 export const loginUserFailureLimiter = createSlidingWindowLimiter(LOGIN_MAX_FAILED_ATTEMPTS, LOGIN_LOCKOUT_WINDOW_MS);
 export const loginIpFailureLimiter = createSlidingWindowLimiter(LOGIN_IP_MAX_FAILED_ATTEMPTS, LOGIN_LOCKOUT_WINDOW_MS);
+/** 二次确认失败计数（Issue #161）：按管理员 userId（5 次 / 15 分钟）。 */
+export const adminConfirmFailureLimiter = createSlidingWindowLimiter(ADMIN_CONFIRM_MAX_FAILED_ATTEMPTS, ADMIN_CONFIRM_LOCKOUT_WINDOW_MS);
+/** 注册计数：按出口 IP（10 次 / 1 小时），见 #162。 */
+export const registerIpLimiter = createSlidingWindowLimiter(REGISTER_IP_MAX_ATTEMPTS, REGISTER_IP_WINDOW_MS);
 
-/** 仅供测试：清空全部单例的计数（含登录失败计数）。 */
+/** 仅供测试：清空全部单例的计数（含登录、二次确认失败计数与注册计数）。 */
 export function resetRateLimitsForTest(): void {
   aiDailyQuota.reset();
   ttsUserLimiter.reset();
@@ -169,6 +196,8 @@ export function resetRateLimitsForTest(): void {
   inboxUserLimiter.reset();
   loginUserFailureLimiter.reset();
   loginIpFailureLimiter.reset();
+  adminConfirmFailureLimiter.reset();
+  registerIpLimiter.reset();
 }
 
 /** 距下一个 UTC 午夜还剩多少毫秒（每日配额的真实重置点）。 */
@@ -263,9 +292,74 @@ export function resetLoginFailures(username: string, ip?: string): void {
   if (ip && ip !== "unknown") loginIpFailureLimiter.resetKey(`login:ip:${ip}`);
 }
 
-/** 从请求头取客户端 IP：取 x-forwarded-for 第一项，缺失时回退 x-real-ip。 */
+/**
+ * 二次确认限流（Issue #161）：只查不限流、不扣减。同一管理员 15 分钟内
+ * 连续失败 5 次后直接抛限流错误（429，Retry-After 为距解锁的秒数），
+ * 不取密码哈希、不跑 scrypt。调用点唯一：src/server/session.ts 的
+ * confirmAdminPassword（requireAdmin 之后、verifyPassword 之前）。
+ */
+export function checkAdminConfirmRateLimit(adminId: number, nowMs = Date.now()): void {
+  const key = `admin-confirm:user:${adminId}`;
+  if (!adminConfirmFailureLimiter.allowed(key, nowMs)) {
+    throw new RateLimitError(ADMIN_CONFIRM_RATE_LIMIT_MESSAGE, adminConfirmFailureLimiter.retryAfterMs(key, nowMs));
+  }
+}
+
+/** 二次确认失败记一次：按管理员 userId 计。 */
+export function recordAdminConfirmFailure(adminId: number, nowMs = Date.now()): void {
+  adminConfirmFailureLimiter.tryConsume(`admin-confirm:user:${adminId}`, nowMs);
+}
+
+/** 二次确认成功后清零：该管理员的失败计数清掉（下次失败从 0 重新计）。 */
+export function resetAdminConfirmFailures(adminId: number): void {
+  adminConfirmFailureLimiter.resetKey(`admin-confirm:user:${adminId}`);
+}
+
+/**
+ * 从请求头取客户端 IP（Issue #163）：只信任反代追加的值。
+ *
+ * 旧实现无条件取 x-forwarded-for 首项——首项是客户端可任意填写的值，
+ * 每次换一个伪造首项就能换一个限流桶，IP 维度限流形同虚设。
+ * 新优先级：
+ * 1. `CF-Connecting-IP` / `True-Client-IP`：Cloudflare 在边缘改写为
+ *    真实客户端 IP，客户端自带的值到不了应用（Cloudflare Tunnel 部署）；
+ * 2. `x-forwarded-for` **末项**：反代把直连它的对端 IP 追加到末尾，
+ *    只有这一项不是客户端能伪造的；前面的项全部忽略；
+ * 3. `x-real-ip`；4. 缺失为 "unknown"（调用方按既有约定跳过 IP 维度）。
+ *
+ * 假设与残留风险：要求头到达应用时至少经过一层追加型反代
+ * （Cloudflare Tunnel / 反向代理），或直连时根本没有这些头
+ * （Tailscale 推荐部署）。若完全无反代且直连公网，客户端自带的
+ * XFF/CF 头仍是自选值——Next.js Server Actions / Route Handlers
+ * 不暴露连接对端 IP，此情况无法在应用内关闭；直接暴露公网本就
+ * 是部署文档不推荐的方式（见 docs/deploy-raspberry-pi.md）。
+ */
+
+/**
+ * 注册限流（#162）：同一出口 IP 一小时内注册满 REGISTER_IP_MAX_ATTEMPTS 次
+ * 后直接抛 RateLimitError（429，Retry-After 为距解锁的秒数），不建账号、
+ * 不跑 seedUserGames。每次调用都扣减一次（成功与否都计），调用点唯一：
+ * src/server/auth.ts 的 registerAndLogin（入口处，先于一切 DB 操作）。
+ * 无真实 IP（undefined / "unknown"）时不限流——与登录 IP 维度同款约定，
+ * 避免所有无头请求共用一个键互相连累。
+ */
+export function checkRegisterRateLimit(ip?: string, nowMs = Date.now()): void {
+  if (!ip || ip === "unknown") return;
+  const ipKey = `register:ip:${ip}`;
+  if (!registerIpLimiter.tryConsume(ipKey, nowMs)) {
+    throw new RateLimitError(REGISTER_RATE_LIMIT_MESSAGE, registerIpLimiter.retryAfterMs(ipKey, nowMs));
+  }
+}
+
 export function clientIpFromHeaders(headers: Headers): string {
+  const cloudflareIp =
+    headers.get("cf-connecting-ip")?.trim() || headers.get("true-client-ip")?.trim();
+  if (cloudflareIp) return cloudflareIp;
   const forwarded = headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]!.trim();
+  if (forwarded) {
+    const hops = forwarded.split(",").map((h) => h.trim()).filter(Boolean);
+    const lastHop = hops[hops.length - 1];
+    if (lastHop) return lastHop;
+  }
   return headers.get("x-real-ip")?.trim() || "unknown";
 }

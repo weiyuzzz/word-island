@@ -6,8 +6,9 @@ import { useRef, useState } from "react";
 import { BookOpen, ChevronRight, Library, Plus, Trash2 } from "lucide-react";
 import { Button, Pill, useToast } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { createBookAction, deleteBookAction } from "@/server/actions";
+import { createBookAction, deleteBookAction, importUserArticleFileAction, importUserArticleTextAction, importUserArticleUrlAction } from "@/server/actions";
 import type { BookBrief } from "@/server/books";
+import type { UserArticleBrief } from "@/server/user-articles";
 
 /**
  * 书架（Issue #126）：独立通道，与每日文章名额分开。
@@ -32,7 +33,7 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
   return btoa(bin);
 }
 
-export function BookshelfView({ initial }: { initial: BookBrief[] }) {
+export function BookshelfView({ initial, imported }: { initial: BookBrief[]; imported: UserArticleBrief[] }) {
   const router = useRouter();
   const toast = useToast();
   const [showForm, setShowForm] = useState(false);
@@ -45,6 +46,77 @@ export function BookshelfView({ initial }: { initial: BookBrief[] }) {
   const [creating, setCreating] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // ---------- 用户导入文章（Issue #125） ----------
+  const [showImport, setShowImport] = useState(false);
+  const [importMode, setImportMode] = useState<"text" | "url" | "file">("text");
+  const [importTitle, setImportTitle] = useState("");
+  const [importText, setImportText] = useState("");
+  const [importUrl, setImportUrl] = useState("");
+  const [importFileName, setImportFileName] = useState("");
+  const [importFileText, setImportFileText] = useState("");
+  const [importing, setImporting] = useState(false);
+  const importFileRef = useRef<HTMLInputElement>(null);
+
+  const onImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    setImportFileName(file.name);
+    setImportFileText(await file.text());
+    if (!importTitle.trim()) setImportTitle(file.name.replace(/\.(txt|md)$/i, ""));
+  };
+
+  const doImport = async () => {
+    setImporting(true);
+    try {
+      if (importMode === "text") {
+        if (!importTitle.trim()) {
+          toast({ kind: "error", title: "请先填标题" });
+          return;
+        }
+        if (!importText.trim()) {
+          toast({ kind: "error", title: "请先粘贴文章内容" });
+          return;
+        }
+        const res = await importUserArticleTextAction({ title: importTitle.trim(), text: importText });
+        if (!res.ok) {
+          toast({ kind: "error", title: "导入失败", description: res.error });
+          return;
+        }
+        toast({ kind: "success", title: "已导入，可在下方打开阅读" });
+      } else if (importMode === "url") {
+        if (!importUrl.trim()) {
+          toast({ kind: "error", title: "请先粘贴文章链接" });
+          return;
+        }
+        const res = await importUserArticleUrlAction(importUrl.trim());
+        if (!res.ok) {
+          toast({ kind: "error", title: "导入失败", description: res.error });
+          return;
+        }
+        toast({ kind: "success", title: "已从链接导入，可在下方打开阅读" });
+      } else {
+        if (!importFileName) {
+          toast({ kind: "error", title: "请先选择一个 .txt / .md 文件" });
+          return;
+        }
+        const res = await importUserArticleFileAction({ filename: importFileName, title: importTitle.trim() || undefined, text: importFileText });
+        if (!res.ok) {
+          toast({ kind: "error", title: "导入失败", description: res.error });
+          return;
+        }
+        toast({ kind: "success", title: "已从文件导入，可在下方打开阅读" });
+      }
+      setImportTitle("");
+      setImportText("");
+      setImportUrl("");
+      setImportFileName("");
+      setImportFileText("");
+      setShowImport(false);
+      router.refresh();
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
@@ -201,6 +273,125 @@ export function BookshelfView({ initial }: { initial: BookBrief[] }) {
               </li>
             );
           })}
+        </ul>
+      )}
+
+      {/* ---------- 用户导入文章（Issue #125）：仅本人可见，不进入公共库 ---------- */}
+      <div className="mb-6 mt-10 flex items-end justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold">用户导入文章</h2>
+          <p className="mt-1 text-sm text-slate-500">粘贴文本、贴链接抓取或上传 TXT / MD；单篇 ≤ 20000 字符，一次导入一篇，仅本人可见。</p>
+        </div>
+        <Button icon={<Plus className="h-4 w-4" />} onClick={() => setShowImport((v) => !v)}>
+          {showImport ? "收起" : "导入文章"}
+        </Button>
+      </div>
+
+      {showImport && (
+        <div className="mb-6 space-y-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-soft">
+          <div className="flex gap-2">
+            {(
+              [
+                ["text", "粘贴文本"],
+                ["url", "贴链接"],
+                ["file", "上传文件"],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                onClick={() => setImportMode(mode)}
+                className={cn(
+                  "rounded-xl px-3 py-1.5 text-sm transition",
+                  importMode === mode ? "bg-ocean-500 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {importMode !== "url" && (
+            <input
+              value={importTitle}
+              onChange={(e) => setImportTitle(e.target.value)}
+              placeholder={importMode === "file" ? "标题（可选，默认用文件名）" : "标题（必填）"}
+              className="w-full rounded-2xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none transition focus:border-ocean-400"
+            />
+          )}
+          {importMode === "text" && (
+            <textarea
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder="粘贴文章正文（段落之间空一行，单篇 ≤ 20000 字符）"
+              rows={8}
+              className="w-full resize-y rounded-2xl border border-slate-200 px-3.5 py-3 text-sm outline-none transition focus:border-ocean-400"
+            />
+          )}
+          {importMode === "url" && (
+            <input
+              value={importUrl}
+              onChange={(e) => setImportUrl(e.target.value)}
+              placeholder="粘贴文章链接（https://…，仅抓取公开网页正文）"
+              className="w-full rounded-2xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none transition focus:border-ocean-400"
+            />
+          )}
+          {importMode === "file" && (
+            <div className="flex items-center gap-2">
+              <input
+                ref={importFileRef}
+                type="file"
+                accept=".txt,.md"
+                className="hidden"
+                onChange={(e) => void onImportFile(e.target.files?.[0])}
+              />
+              <Button size="sm" variant="secondary" onClick={() => importFileRef.current?.click()}>
+                选择 .txt / .md 文件
+              </Button>
+              {importFileName && <span className="truncate text-xs text-slate-500">{importFileName}</span>}
+            </div>
+          )}
+          <Button className="w-full" loading={importing} onClick={() => void doImport()}>
+            导入
+          </Button>
+        </div>
+      )}
+
+      {imported.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-200 bg-white/60 px-4 py-8 text-center">
+          <p className="text-sm text-slate-500">还没有导入的文章，从上方导入自己想读的内容吧。</p>
+        </div>
+      ) : (
+        <ul className="space-y-3">
+          {imported.map((a) => (
+            <li key={a.id} className="rounded-2xl border border-slate-100 bg-white p-4 shadow-soft">
+              <div className="flex items-start gap-3">
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-ocean-50 text-ocean-600">
+                  <BookOpen className="h-5 w-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <Link href={`/reading/${a.id}`} className="block truncate font-semibold hover:text-ocean-600">
+                    {a.title}
+                  </Link>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    {a.author && <span>{a.author}</span>}
+                    <Pill tone="slate">{a.wordCount} 词</Pill>
+                    <Pill tone="slate">难度 {a.level}</Pill>
+                    {a.progress?.status === "finished" ? (
+                      <Pill tone="leaf">已读完</Pill>
+                    ) : a.progress && a.progress.progressParagraph > 0 ? (
+                      <span>读到第 {a.progress.progressParagraph + 1} 段</span>
+                    ) : (
+                      <span>未读</span>
+                    )}
+                  </div>
+                </div>
+                <Link href={`/reading/${a.id}`} className="shrink-0">
+                  <Button size="sm" icon={<ChevronRight className="h-4 w-4" />}>
+                    {a.progress ? "继续读" : "开始读"}
+                  </Button>
+                </Link>
+              </div>
+            </li>
+          ))}
         </ul>
       )}
     </div>
