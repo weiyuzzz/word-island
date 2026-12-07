@@ -492,10 +492,13 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
     if (!q) throw new Error("题目不存在");
     // #26：同 study.ts submitAnswer——单词与进度查询按当前用户过滤，防止伪造
         // 事件 payload 里混入他人 wordId 时读到 / 覆盖他人的 wordProgress 行。
-    const [word] = await tx.select().from(words).where(and(eq(words.id, q.wordId), eq(words.userId, uid)));
+    // #154：与 study.ts submitAnswer 对齐——单词行与进度行都加行锁，同一词并发
+    // 作答（学习会话 + 探索远征重叠）时增量不丢失；锁顺序与 submitAnswer 一致
+    // （事件/远征行 → 单词行 → 进度行 → 玩家行），防死锁。
+    const [word] = await tx.select().from(words).where(and(eq(words.id, q.wordId), eq(words.userId, uid))).for("update");
     if (!word) throw new Error("单词已被删除");
 
-    const [existing] = await tx.select().from(wordProgress).where(and(eq(wordProgress.wordId, q.wordId), eq(wordProgress.userId, uid)));
+    const [existing] = await tx.select().from(wordProgress).where(and(eq(wordProgress.wordId, q.wordId), eq(wordProgress.userId, uid))).for("update");
     const prev = toState(existing);
     // #152：已标熟悉（known，Issue #98）的词同 study.ts submitAnswer 口径：
     // 陈旧远征里残留的已知词作答只作纯展示——不更新 SRS、不发奖（含事件完成奖）、
