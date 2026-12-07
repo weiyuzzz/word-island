@@ -3,16 +3,19 @@ import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import {
   achievements,
+  buildings,
   dailyStats,
   decks,
   explorationEvents,
   explorations,
+  inventory,
   islandRaids,
   playerQuests,
   players,
   regionProgress,
   reviewLogs,
   studySessions,
+  taskClaims,
   wordProgress,
   words,
 } from "@/db/schema";
@@ -27,7 +30,7 @@ import type { ProgressBackup } from "@/lib/types";
 async function resetDb() {
   await ensureSeeded();
   await db.execute(
-    sql`truncate table review_logs, word_progress, study_sessions, daily_stats, task_claims, achievements, buildings, exploration_events, explorations, island_raids, region_progress, player_quests, words, decks, players, sessions, users restart identity cascade`,
+    sql`truncate table review_logs, word_progress, study_sessions, daily_stats, task_claims, achievements, buildings, inventory, exploration_events, explorations, island_raids, region_progress, player_quests, words, decks, players, sessions, users restart identity cascade`,
   );
   resetSeededFlagForTest();
   __setUserForTest(null);
@@ -134,6 +137,11 @@ const canonProgress = async () => {
       wrongCount: wordProgress.wrongCount,
       lapses: wordProgress.lapses,
       intervalMinutes: wordProgress.intervalMinutes,
+      // Issue #155：攻克模型 4 字段必须参与比对，否则 round-trip 测试对丢失不敏感
+      weight: wordProgress.weight,
+      spellStreak: wordProgress.spellStreak,
+      reviewStreak: wordProgress.reviewStreak,
+      conquered: wordProgress.conquered,
       lastReviewedAt: wordProgress.lastReviewedAt,
       nextReviewAt: wordProgress.nextReviewAt,
       firstLearnedAt: wordProgress.firstLearnedAt,
@@ -183,11 +191,51 @@ const canonDaily = async () => {
   return rows.map((s) => ({ ...s, userId: undefined }));
 };
 
+/** 道具快照（Issue #155，按 itemKey 排序） */
+const canonInventory = async () => {
+  const rows = await db.select().from(inventory).orderBy(inventory.itemKey);
+  return rows.map((r) => ({ itemKey: r.itemKey, qty: r.qty }));
+};
+
+/** 建筑快照（Issue #155，按 slot 排序） */
+const canonBuildings = async () => {
+  const rows = await db.select().from(buildings).orderBy(buildings.slot);
+  return rows.map((r) => ({ type: r.type, level: r.level, slot: r.slot, builtAt: r.builtAt.toISOString(), upgradedAt: r.upgradedAt?.toISOString() ?? null }));
+};
+
+/** 任务领取记录快照（Issue #155，按 date + taskKey 排序） */
+const canonTaskClaims = async () => {
+  const rows = await db.select().from(taskClaims).orderBy(taskClaims.date, taskClaims.taskKey);
+  return rows.map((r) => ({ date: r.date, taskKey: r.taskKey, claimedAt: r.claimedAt.toISOString() }));
+};
+
 /** NPC 任务进度快照（按 questKey 排序，便于导出前后比对） */
 const canonQuests = async () => {
   const rows = await db.select().from(playerQuests).orderBy(playerQuests.questKey);
   return rows.map((q) => ({ questKey: q.questKey, npcKey: q.npcKey, progress: q.progress, target: q.target, claimedAt: q.claimedAt?.toISOString() ?? null }));
 };
+
+/** Issue #155：给一条真实进度行写上攻克模型字段，并造道具/建筑/任务领取数据 */
+async function seedGameData(uid: number) {
+  const [row] = await db.select({ id: wordProgress.id }).from(wordProgress).where(eq(wordProgress.userId, uid)).limit(1);
+  expect(row).toBeDefined();
+  await db
+    .update(wordProgress)
+    .set({ weight: 2.5, spellStreak: 3, reviewStreak: 4, conquered: true })
+    .where(eq(wordProgress.id, row.id));
+  await db.insert(inventory).values([
+    { userId: uid, itemKey: "energy_tea", qty: 3 },
+    { userId: uid, itemKey: "tea_leaf", qty: 5 },
+  ]);
+  await db.insert(buildings).values([
+    { userId: uid, type: "windmill", level: 3, slot: 1, builtAt: new Date("2026-11-29T10:00:00.000Z"), upgradedAt: new Date("2026-11-30T09:00:00.000Z") },
+    { userId: uid, type: "lighthouse", level: 1, slot: 2, builtAt: new Date("2026-11-30T08:00:00.000Z"), upgradedAt: null },
+  ]);
+  await db.insert(taskClaims).values([
+    { userId: uid, date: "2026-11-30", taskKey: "lighthouse-checkin", claimedAt: new Date("2026-11-30T08:00:00.000Z") },
+    { userId: uid, date: "2026-11-30", taskKey: "isle:daily-1", claimedAt: new Date("2026-11-30T08:05:00.000Z") },
+  ]);
+}
 
 /** 造两条任务进度：一条进行中、一条已领取 */
 async function seedQuestData(uid: number) {
@@ -205,6 +253,7 @@ describe("备份导出 / 导入（Issue #14）", () => {
     uid = await setupUser("backuptester");
     await playOneSession();
     await seedExplorationData(uid);
+    await seedGameData(uid);
   });
 
   afterAll(async () => {
@@ -225,6 +274,22 @@ describe("备份导出 / 导入（Issue #14）", () => {
     expect(backup.islandRaids).toHaveLength(1);
     expect(backup.regionProgress).toHaveLength(1);
 
+    // Issue #155：攻克模型字段与道具/建筑/任务领取记录随备份导出
+    const conquered = backup.wordProgress!.find((p) => p.conquered === true)!;
+    expect(conquered).toBeDefined();
+    expect(conquered.weight).toBe(2.5);
+    expect(conquered.spellStreak).toBe(3);
+    expect(conquered.reviewStreak).toBe(4);
+    expect(backup.inventory).toHaveLength(2);
+    expect(backup.inventory!.find((i) => i.itemKey === "energy_tea")!.qty).toBe(3);
+    // 3 座：seedGameData 的 2 座 + 注册时自带的初始小屋（auth.ts seedUserGames，slot 5）
+    expect(backup.buildings).toHaveLength(3);
+    expect(backup.buildings!.find((b) => b.slot === 1)!.level).toBe(3);
+    expect(backup.buildings!.find((b) => b.slot === 1)!.type).toBe("windmill");
+    expect(backup.buildings!.find((b) => b.slot === 5)!.type).toBe("cabin");
+    expect(backup.taskClaims).toHaveLength(2);
+    expect(backup.taskClaims!.find((c) => c.taskKey === "lighthouse-checkin")!.claimedAt).toBe("2026-11-30T08:00:00.000Z");
+
     const [dbStat] = await db.select().from(dailyStats).orderBy(dailyStats.date);
     expect(dbStat.coinsEarned).toBeGreaterThan(0);
     const exportedStat = backup.dailyStats.find((s) => s.date === dbStat.date)!;
@@ -242,6 +307,9 @@ describe("备份导出 / 导入（Issue #14）", () => {
     const logsBefore = await canonLogs();
     const sessionsBefore = await canonSessions();
     const dailyBefore = await canonDaily();
+    const inventoryBefore = await canonInventory();
+    const buildingsBefore = await canonBuildings();
+    const claimsBefore = await canonTaskClaims();
     const [playerBefore] = await db.select().from(players).where(eq(players.userId, uid));
     const explorationsBefore = await db.select().from(explorations).where(eq(explorations.userId, uid));
     const eventsBefore = await db.select().from(explorationEvents);
@@ -261,6 +329,9 @@ describe("备份导出 / 导入（Issue #14）", () => {
     expect(summary.explorationEvents).toBe(2);
     expect(summary.islandRaids).toBe(1);
     expect(summary.regionProgress).toBe(1);
+    expect(summary.inventory).toBe(inventoryBefore.length);
+    expect(summary.buildings).toBe(buildingsBefore.length);
+    expect(summary.taskClaims).toBe(claimsBefore.length);
     expect(summary.skippedWordProgress).toBe(0);
     expect(summary.skippedReviewLogs).toBe(0);
 
@@ -268,6 +339,9 @@ describe("备份导出 / 导入（Issue #14）", () => {
     expect(await canonLogs()).toEqual(logsBefore);
     expect(await canonSessions()).toEqual(sessionsBefore);
     expect(await canonDaily()).toEqual(dailyBefore);
+    expect(await canonInventory()).toEqual(inventoryBefore);
+    expect(await canonBuildings()).toEqual(buildingsBefore);
+    expect(await canonTaskClaims()).toEqual(claimsBefore);
 
     const [playerAfter] = await db.select().from(players).where(eq(players.userId, uid));
     expect(playerAfter.coins).toBe(playerBefore.coins);
@@ -310,12 +384,21 @@ describe("备份导出 / 导入（Issue #14）", () => {
       achievements: (await db.select().from(achievements)).length,
       decks: (await db.select().from(decks)).length,
       words: (await db.select().from(words)).length,
+      inventory: (await db.select().from(inventory)).length,
+      buildings: (await db.select().from(buildings)).length,
+      taskClaims: (await db.select().from(taskClaims)).length,
     });
     const before2 = await counts();
-    await importProgress(backup);
+    // 评审 nit 1：重复导入已领取的任务记录不应计入 summary.taskClaims
+    //（onConflictDoNothing 跳过的行不是新恢复的行）
+    const summary2 = await importProgress(backup);
+    expect(summary2.taskClaims).toBe(0);
     expect(await counts()).toEqual(before2);
     expect(await canonProgress()).toEqual(progressBefore);
     expect(await canonLogs()).toEqual(logsBefore);
+    expect(await canonInventory()).toEqual(inventoryBefore);
+    expect(await canonBuildings()).toEqual(buildingsBefore);
+    expect(await canonTaskClaims()).toEqual(claimsBefore);
   });
 
   it("v1 旧备份仍可导入（缺失 SRS 段按空处理）", async () => {
@@ -338,6 +421,61 @@ describe("备份导出 / 导入（Issue #14）", () => {
     expect(player.coins).toBe(50);
     const deckRows = await db.select().from(decks).where(eq(decks.userId, uid));
     expect(deckRows.some((d) => d.name === "自建词库")).toBe(true);
+  });
+
+  it("#155 之前的旧备份仍可导入：攻克字段缺失按缺省值，道具/建筑/任务领取段缺失按空处理", async () => {
+    await resetDb();
+    uid = await setupUser("backuptesterlegacy");
+    // 模拟 #155 之前导出的 v2 备份：wordProgress 无 weight/spellStreak/reviewStreak/conquered，
+    // 且无 inventory / buildings / taskClaims 三段
+    const legacy: ProgressBackup = {
+      app: "word-island",
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      player: { name: "岛主", coins: 10, xp: 5, streak: 1, bestStreak: 1, dailyGoal: 30, totalAnswered: 3, totalCorrect: 3 },
+      decks: [{ name: "自建词库", kind: "custom", color: "leaf", description: "", words: [{ word: "apple", phonetic: "", pos: "n.", meaning: "苹果", example: "", translation: "", difficulty: 2 }] }],
+      achievements: [],
+      dailyStats: [],
+      wordProgress: [
+        {
+          deckSlug: null,
+          deckName: "自建词库",
+          word: "apple",
+          wordKey: "apple",
+          status: "review",
+          proficiency: 3,
+          streak: 2,
+          correctCount: 5,
+          wrongCount: 1,
+          lapses: 0,
+          intervalMinutes: 1440,
+          lastReviewedAt: null,
+          nextReviewAt: null,
+          firstLearnedAt: null,
+          masteredAt: null,
+        },
+      ],
+    };
+    const summary = await importProgress(legacy);
+    expect(summary.wordProgress).toBe(1);
+    expect(summary.inventory).toBe(0);
+    expect(summary.buildings).toBe(0);
+    expect(summary.taskClaims).toBe(0);
+    const [progress] = await db.select().from(wordProgress).where(eq(wordProgress.userId, uid));
+    expect(progress).toBeDefined();
+    expect(progress.weight).toBe(1);
+    expect(progress.spellStreak).toBe(0);
+    expect(progress.reviewStreak).toBe(0);
+    expect(progress.conquered).toBe(false);
+    expect(progress.status).toBe("review");
+    expect(progress.proficiency).toBe(3);
+    expect(await db.select().from(inventory).where(eq(inventory.userId, uid))).toHaveLength(0);
+    // 缺失 buildings 段不碰已有建筑：注册时自带的初始小屋（slot 5）仍在
+    const buildingRows = await db.select().from(buildings).where(eq(buildings.userId, uid));
+    expect(buildingRows).toHaveLength(1);
+    expect(buildingRows[0].type).toBe("cabin");
+    expect(buildingRows[0].slot).toBe(5);
+    expect(await db.select().from(taskClaims).where(eq(taskClaims.userId, uid))).toHaveLength(0);
   });
 
   it("v1 导入不清空已有内置词库的 slug（must-fix 1 回归）", async () => {
