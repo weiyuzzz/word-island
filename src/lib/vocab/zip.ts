@@ -31,6 +31,10 @@ export const ZIP_MAX_ENTRY_BYTES = 20 * 1024 * 1024;
 /** 整包解压后上限（50MB） */
 export const ZIP_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
+function entryTooLargeMessage(name: string, maxEntryBytes: number): string {
+  return `zip 条目过大：${name}（解压后超过 ${Math.round(maxEntryBytes / 1024 / 1024)}MB）`;
+}
+
 const LOCAL_HEADER_SIG = 0x04034b50;
 const CENTRAL_HEADER_SIG = 0x02014b50;
 const EOCD_SIG = 0x06054b50;
@@ -128,7 +132,7 @@ export function unzipSync(
   for (const entry of entries) {
     if (opts?.only && !opts.only.has(entry.name)) continue;
     if (entry.flags & 0x1) throw new Error("不支持加密的 zip 文件");
-    if (entry.size > maxEntryBytes) throw new Error(`zip 条目过大：${entry.name}（解压后超过 ${Math.round(maxEntryBytes / 1024 / 1024)}MB）`);
+    if (entry.size > maxEntryBytes) throw new Error(entryTooLargeMessage(entry.name, maxEntryBytes));
     // 定位本地文件头，数据区紧跟其后（长度以中央目录为准，数据描述符不影响读取）
     const localOffset = entry.localHeaderOffset;
     if (localOffset + 30 > bytes.length || readU32(view, localOffset) !== LOCAL_HEADER_SIG) {
@@ -143,7 +147,7 @@ export function unzipSync(
     let data: Uint8Array;
     if (entry.method === 0) {
       // stored 条目无放大，但中央目录也可能谎报小值：拷贝前按实际长度卡一次，免得报错成“长度不符”
-      if (raw.length > maxEntryBytes) throw new Error(`zip 条目过大：${entry.name}（解压后超过 ${Math.round(maxEntryBytes / 1024 / 1024)}MB）`);
+      if (raw.length > maxEntryBytes) throw new Error(entryTooLargeMessage(entry.name, maxEntryBytes));
       data = new Uint8Array(raw);
     } else if (entry.method === 8) {
       try {
@@ -156,7 +160,7 @@ export function unzipSync(
           e instanceof Error &&
           ((e as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE" || e.message.includes("Cannot create a Buffer larger than"));
         if (tooLarge) {
-          throw new Error(`zip 条目过大：${entry.name}（解压后超过 ${Math.round(maxEntryBytes / 1024 / 1024)}MB）`);
+          throw new Error(entryTooLargeMessage(entry.name, maxEntryBytes));
         }
         throw e;
       }

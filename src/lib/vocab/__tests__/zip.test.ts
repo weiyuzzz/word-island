@@ -132,6 +132,23 @@ describe("zip 最小读写（Issue #140）", () => {
     expect(() => unzipSync(buf, { maxEntryBytes: 1000 })).toThrow(/zip 条目过大/);
   });
 
+  it("stored 条目谎报小值时，拷贝前按实际长度挡住", () => {
+    const real = storedZip("a.txt", new Uint8Array(2000));
+    const buf = new Uint8Array(real);
+    const view = new DataView(buf.buffer);
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= 0; i--) {
+      if (view.getUint32(i, true) === 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    expect(eocd).toBeGreaterThan(0);
+    const cdOffset = view.getUint32(eocd + 16, true);
+    view.setUint32(cdOffset + 24, 100, true); // 中央目录谎称 100 字节，实际 stored 数据 2000 字节
+    expect(() => unzipSync(buf, { maxEntryBytes: 1000 })).toThrow(/zip 条目过大/);
+  });
+
   it("总膨胀体积超限时拒绝", () => {
     const packed = zipSync([
       { name: "a.txt", data: enc.encode("123456") },
