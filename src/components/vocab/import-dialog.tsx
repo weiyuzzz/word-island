@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, FileUp, Sparkles, Upload } from "lucide-react";
 import type { ApkgFieldMapping, DeckSummary, ImportResult, MatchedWord, PasteMatchResult, WordExample } from "@/lib/types";
 import { CSV_TEMPLATE, detectFormat, parseImport, type ImportFormat, type WordInput } from "@/lib/vocab/parse";
-import { joinMeaning, parseMeaning, type MeaningSegment } from "@/lib/vocab/parse-meaning";
+import { joinMeaning, normalizePosTag, parseMeaning, type MeaningSegment } from "@/lib/vocab/parse-meaning";
 import { PASTE_MAX_WORDS } from "@/lib/vocab/paste";
 import { cn, normalizeWord } from "@/lib/utils";
 import { checkCrossDeckDuplicatesAction, generateExamplesAction, importWordsAction, matchPastedWordsAction, parseApkgAction } from "@/server/actions";
@@ -412,7 +412,9 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
       .map(({ word, phonetic, pos, segments, example, translation, difficulty }) => ({
         word,
         phonetic,
-        pos: segments[0]?.pos?.trim() ? segments[0].pos : pos,
+        // Issue #168 D-9：行级 pos 与释义里的词性一并归一化——用户把词性改成 `v`
+        // 就点确认时，存库前补成 `v.`（joinMeaning 内同样归一化，双保险）
+        pos: segments[0]?.pos?.trim() ? normalizePosTag(segments[0].pos) : pos,
         meaning: joinMeaning(segments),
         example,
         translation,
@@ -648,7 +650,8 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
                 <div className="max-h-[46vh] space-y-2.5 overflow-y-auto pr-1">
                   {matchedRows.map((r, i) => {
                     // 释义按词性分行（Issue #112）：每段一行，词性小框 + 中文意思输入框；
-                    // 无词性段只有意思输入框。直接读 state 里的 `segments`，
+                    // 无词性段也显示一个空词性输入框（Issue #168 D-10），空值确认时忽略，
+                    // 用户可在复核页直接补词性。直接读 state 里的 `segments`，
                     // 不从 `meaning` 字符串重解析（中间态会丢框/丢行）。音标不显示。
                     const rows = r.segments;
                     return (
@@ -659,16 +662,14 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
                         </div>
                         {rows.map((seg, si) => (
                           <div key={si} className="flex items-center gap-1.5">
-                            {seg.pos !== null && (
-                              <input
-                                value={seg.pos}
-                                size={Math.max(seg.pos.length, 1)}
-                                aria-label="词性"
-                                placeholder="词性"
-                                onChange={(e) => updateMatchedSegment(i, si, { pos: e.target.value })}
-                                className={posInputCls}
-                              />
-                            )}
+                            <input
+                              value={seg.pos ?? ""}
+                              size={Math.max((seg.pos ?? "").length, 1)}
+                              aria-label="词性"
+                              placeholder="词性"
+                              onChange={(e) => updateMatchedSegment(i, si, { pos: e.target.value })}
+                              className={posInputCls}
+                            />
                             <input
                               value={seg.meaning}
                               aria-label={`中文释义第 ${si + 1} 行`}

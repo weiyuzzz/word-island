@@ -30,8 +30,12 @@ export function baseWord(word: string): string {
 }
 
 /**
- * 简单词元还原：剥掉常见屈折后缀并去掉规则 e 尾，
- * 得到可用于匹配对齐的 key（可能不是真词形，如 cause → caus；不规则变化不做还原，宁可漏配不误配）
+ * 简单词元还原：剥掉常见屈折后缀，得到可用于匹配对齐的 key（不规则变化不做还原，
+ * 宁可漏配不误配）。
+ * Issue #168 D-11：不再去掉规则 e 尾——去 e 后的词干（如 lives → liv）命中不了
+ * 词库的原形 key（live），跨词库去重会漏网；词元还原应返回真词形（lives → live、
+ * causes → cause）。-ed / -ing 形的词干（如 caused → caus）仍是启发式词干，
+ * 与原形 key 的匹配缺口已知保留，见 run record。
  */
 export function lemmatize(word: string): string {
   let w = baseWord(word);
@@ -47,7 +51,7 @@ export function lemmatize(word: string): string {
     const stem = w.slice(0, -2);
     w = /[a-z]{4,}$/.test(stem) ? stem : w.slice(0, -1);
   } else if (w.endsWith("s")) w = w.slice(0, -1);
-  return w.endsWith("e") && w.length > 3 ? w.slice(0, -1) : w;
+  return w;
 }
 
 /**
@@ -96,7 +100,12 @@ function countSyllables(word: string): number {
 
 /** 笔记复现归并 key：整段引文逐词词元化后拼接（多词短语/长句都能对齐） */
 export function noteKeyFor(quote: string): string {
-  const keys = tokenizeParagraph(quote).map((t) => lemmatize(t.word));
+  // 归并用粗词干：词元化后再去规则 e 尾（caused / causes → caus），只用于笔记归并，
+  // 不用于词库匹配——lemmatize 本身返回真词形（Issue #168 D-11），去 e 只留在这里
+  const keys = tokenizeParagraph(quote).map((t) => {
+    const lemma = lemmatize(t.word);
+    return lemma.endsWith("e") && lemma.length > 3 ? lemma.slice(0, -1) : lemma;
+  });
   return keys.join(" ").trim();
 }
 

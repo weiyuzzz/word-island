@@ -185,7 +185,7 @@ describe("ImportDialog 释义按词性分行、去掉音标（Issue #112）", ()
     expect(screen.getAllByPlaceholderText("英文例句（可选）")).toHaveLength(2);
   });
 
-  it("无词性标记降级：整段作中文意思，不显示词性框", async () => {
+  it("无词性标记降级：整段作中文意思，显示一个空词性输入框（Issue #168 D-10）", async () => {
     await goReview({
       matched: [{ ...studyMatched, word: "accommodate", phonetic: "/əˈkɒmədeɪt/", pos: "v.", meaning: "容纳；为…提供住宿；适应", source: "builtin" }],
       unmatched: [],
@@ -196,7 +196,11 @@ describe("ImportDialog 释义按词性分行、去掉音标（Issue #112）", ()
       duplicatesInBatch: 0,
       validCount: 1,
     });
-    expect(screen.queryByPlaceholderText("词性")).toBeNull();
+    // D-10 改动：无词性段也显示空词性输入框（旧行为是不显示词性框），
+    // 空值确认时忽略，可直接在框里补词性
+    const posInputs = screen.getAllByPlaceholderText("词性") as HTMLInputElement[];
+    expect(posInputs).toHaveLength(1);
+    expect(posInputs[0]!.value).toBe("");
     const meaning = screen.getByPlaceholderText("中文释义") as HTMLInputElement;
     expect(meaning.value).toBe("容纳；为…提供住宿；适应");
   });
@@ -274,6 +278,97 @@ describe("ImportDialog 释义按词性分行、去掉音标（Issue #112）", ()
     expect(items[0]!.pos).toBe("v.");
   });
 
+  it("词性只改成 v（无点号）就确认导入：存库前自动补点（Issue #168 D-9）", async () => {
+    mockedImport.mockResolvedValue({
+      ok: true,
+      data: { deckId: 1, deckName: "测试词库", imported: 1, duplicates: 0, duplicatesInFile: 0, crossDeckDuplicates: 0, errors: [] },
+    } as never);
+    await goReview({
+      matched: [studyMatched],
+      unmatched: [],
+      duplicates: [],
+      crossDeckDuplicates: [],
+      errors: [],
+      truncated: 0,
+      duplicatesInBatch: 0,
+      validCount: 1,
+    });
+
+    // 第一行词性改成无点号的 v 就点确认（不补 .）
+    fireEvent.change(screen.getAllByPlaceholderText("词性")[0]!, { target: { value: "v" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /确认导入/ }));
+    });
+    expect(mockedImport).toHaveBeenCalledTimes(1);
+    const payload = mockedImport.mock.calls[0]![0] as { text: string; format: string };
+    const items = JSON.parse(payload.text) as { word: string; pos: string; meaning: string }[];
+    expect(items).toHaveLength(1);
+    // 旧行为：meaning 是 "v 学习；研究\nv. 学习；研究"，行级 pos 是 "v"，
+    // 下次解析首段无法识别词性，v 会作为正文显示
+    expect(items[0]!.meaning).toBe("v. 学习；研究\\nv. 学习；研究");
+    expect(items[0]!.pos).toBe("v.");
+  });
+
+  it("无词性段补词性：空词性框填 v，确认导入后行级 pos 与释义都带点（Issue #168 D-10）", async () => {
+    mockedImport.mockResolvedValue({
+      ok: true,
+      data: { deckId: 1, deckName: "测试词库", imported: 1, duplicates: 0, duplicatesInFile: 0, crossDeckDuplicates: 0, errors: [] },
+    } as never);
+    await goReview({
+      matched: [{ ...studyMatched, word: "accommodate", phonetic: "/əˈkɒmədeɪt/", pos: "v.", meaning: "容纳；为…提供住宿；适应", source: "builtin" }],
+      unmatched: [],
+      duplicates: [],
+      crossDeckDuplicates: [],
+      errors: [],
+      truncated: 0,
+      duplicatesInBatch: 0,
+      validCount: 1,
+    });
+
+    // 无词性段的空词性框填 v（D-9 归一化在确认时补点）
+    const posInput = screen.getByPlaceholderText("词性") as HTMLInputElement;
+    expect(posInput.value).toBe("");
+    fireEvent.change(posInput, { target: { value: "v" } });
+    expect(posInput.value).toBe("v");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /确认导入/ }));
+    });
+    expect(mockedImport).toHaveBeenCalledTimes(1);
+    const payload = mockedImport.mock.calls[0]![0] as { text: string; format: string };
+    const items = JSON.parse(payload.text) as { word: string; pos: string; meaning: string }[];
+    expect(items).toHaveLength(1);
+    expect(items[0]!.meaning).toBe("v. 容纳；为…提供住宿；适应");
+    expect(items[0]!.pos).toBe("v.");
+  });
+
+  it("无词性段留空确认导入：空词性被忽略，释义不被污染（Issue #168 D-10）", async () => {
+    mockedImport.mockResolvedValue({
+      ok: true,
+      data: { deckId: 1, deckName: "测试词库", imported: 1, duplicates: 0, duplicatesInFile: 0, crossDeckDuplicates: 0, errors: [] },
+    } as never);
+    await goReview({
+      matched: [{ ...studyMatched, word: "accommodate", phonetic: "/əˈkɒmədeɪt/", pos: "v.", meaning: "容纳；为…提供住宿；适应", source: "builtin" }],
+      unmatched: [],
+      duplicates: [],
+      crossDeckDuplicates: [],
+      errors: [],
+      truncated: 0,
+      duplicatesInBatch: 0,
+      validCount: 1,
+    });
+
+    // 空词性框不填，直接确认：行级 pos 回落到来源 pos，释义原样
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /确认导入/ }));
+    });
+    const payload = mockedImport.mock.calls[0]![0] as { text: string; format: string };
+    const items = JSON.parse(payload.text) as { word: string; pos: string; meaning: string }[];
+    expect(items[0]!.meaning).toBe("容纳；为…提供住宿；适应");
+    expect(items[0]!.pos).toBe("v.");
+  });
+
   it("清空某段意思后行仍在：无词性段清空可重新输入，不丢行", async () => {
     mockedImport.mockResolvedValue({
       ok: true,
@@ -292,14 +387,14 @@ describe("ImportDialog 释义按词性分行、去掉音标（Issue #112）", ()
       validCount: 1,
     });
 
-    expect(screen.getAllByPlaceholderText("词性")).toHaveLength(1);
+    expect(screen.getAllByPlaceholderText("词性")).toHaveLength(2);
     expect((screen.getAllByPlaceholderText("中文释义") as HTMLInputElement[]).map((i) => i.value)).toEqual(["学习；研究", "自学；钻研"]);
 
     // 清空第二段意思：行仍在（2 行），第一行与词性框不受影响
     fireEvent.change(screen.getAllByPlaceholderText("中文释义")[1]!, { target: { value: "" } });
     expect(screen.getAllByPlaceholderText("中文释义")).toHaveLength(2);
     expect((screen.getAllByPlaceholderText("中文释义") as HTMLInputElement[]).map((i) => i.value)).toEqual(["学习；研究", ""]);
-    expect(screen.getAllByPlaceholderText("词性")).toHaveLength(1);
+    expect(screen.getAllByPlaceholderText("词性")).toHaveLength(2);
 
     // 可重新输入
     fireEvent.change(screen.getAllByPlaceholderText("中文释义")[1]!, { target: { value: "温习" } });

@@ -211,4 +211,33 @@ describe("ReaderView 词卡释义按词性分行 (#118)", () => {
     // data.pos 兜底显示一次，不重复。
     expect(screen.getAllByText("n.")).toHaveLength(1);
   });
+
+  it("多行释义各段均无词性时，首行也兜底显示 data.pos（Issue #168 D-8）", async () => {
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    mockedLookup.mockResolvedValue({
+      ok: true,
+      data: {
+        word: "company",
+        phonetic: "",
+        pos: "n.",
+        // 多行手填释义，各段均无词性前缀；旧实现多行分支完全不显示词性
+        meaning: "公司\\n朋友",
+        meaningLang: "zh",
+        inVocab: false,
+        source: "vocab",
+      },
+    });
+
+    render(
+      <ToastProvider>
+        <ReaderView initial={initial} aiEnabled={false} />
+      </ToastProvider>,
+    );
+
+    fireEvent.click(screen.getByText("company"));
+    expect(await screen.findByText("公司")).toBeTruthy();
+    expect(screen.getByText("朋友")).toBeTruthy();
+    // 首行兜底 data.pos 一次；第二行无词性，不重复兜底
+    expect(screen.getAllByText("n.")).toHaveLength(1);
+  });
 });

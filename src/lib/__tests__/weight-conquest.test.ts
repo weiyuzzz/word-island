@@ -160,3 +160,45 @@ describe("间隔阶梯与攻克（Issue #60）", () => {
     expectIntervalDays(next, 1);
   });
 });
+
+describe("提示/犹豫答对不计拼对 streak（Issue #168 A-7）", () => {
+  it("quality=1 的拼对不计 s：s 不增、k 照常推进、不触发衰减与攻克", () => {
+    const prev = state({ weight: 1.5, wrongCount: 2, spellStreak: 2, reviewStreak: 3 });
+    const next = applyWeightReview(prev, "spelling", true, now, 1);
+    expect(next.spellStreak).toBe(2);
+    expect(next.reviewStreak).toBe(4);
+    expect(next.weight).toBe(1.5); // s 未到 4，不衰减
+    expect(next.conquered).toBe(false);
+  });
+
+  it("quality=1 的拼对到不了攻克门槛：k=5 但 s 仍 <3 时不攻克", () => {
+    const prev = state({ weight: 2.25, wrongCount: 3, spellStreak: 2, reviewStreak: 4 });
+    const next = applyWeightReview(prev, "spelling", true, now, 1);
+    expect(next.reviewStreak).toBe(5);
+    expect(next.spellStreak).toBe(2);
+    expect(next.conquered).toBe(false);
+    expectIntervalDays(next, 30);
+  });
+
+  it("quality=2 的拼对照常计 s：s 2→3，k 到 5 时攻克", () => {
+    const prev = state({ weight: 2.25, wrongCount: 3, spellStreak: 2, reviewStreak: 4 });
+    const next = applyWeightReview(prev, "spelling", true, now, 2);
+    expect(next.spellStreak).toBe(3);
+    expect(next.conquered).toBe(true);
+    expectIntervalDays(next, 21);
+  });
+
+  it("quality 默认按 2 处理：老调用方（不传 quality）行为不变", () => {
+    const prev = state({ weight: 1.5, wrongCount: 2, spellStreak: 2, reviewStreak: 2 });
+    expect(applyWeightReview(prev, "spelling", true, now)).toEqual(applyWeightReview(prev, "spelling", true, now, 2));
+  });
+
+  it("quality=1 的非拼写答对：s 本来就不动，k 与间隔照常推进", () => {
+    const prev = state({ weight: 2.25, wrongCount: 3, spellStreak: 3, reviewStreak: 3 });
+    const next = applyWeightReview(prev, "en2zh", true, now, 1);
+    expect(next.spellStreak).toBe(3);
+    expect(next.reviewStreak).toBe(4);
+    expect(next.weight).toBe(2.25);
+    expectIntervalDays(next, 30);
+  });
+});

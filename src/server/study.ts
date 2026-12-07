@@ -157,25 +157,34 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
     deckName = deck.name;
   }
 
-  const dueRows = await db
-    .select({ w: words, p: wordProgress })
-    .from(words)
-    .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(deckFilter, ne(wordProgress.status, "new"), eq(wordProgress.known, false), lte(wordProgress.nextReviewAt, now)))
-    .orderBy(asc(wordProgress.nextReviewAt))
-    .limit(size);
-
-  const freshRows = await db
-    .select({ w: words, p: wordProgress })
-    .from(words)
-    .leftJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(deckFilter, or(isNull(wordProgress.id), and(eq(wordProgress.status, "new"), eq(wordProgress.known, false)))))
-    .orderBy(asc(words.difficulty), asc(words.id))
-    .limit(size);
+  // Issue #168 A-10：due/fresh 查询按 kind 延迟执行——wrong / weak 模式根本不用
+  // 这两条查询，放到分支之后再跑（见下方 if (needsDueFresh)）
+  const needsDueFresh =
+    input.kind !== "wrong" && input.kind !== "wrong_dictation" && input.kind !== "weak" && input.kind !== "weak_dictation";
 
   let selected: { w: WordRow; status: WordStatus; proficiency: number }[] = [];
-  const due = dueRows.map((r) => ({ w: r.w, status: r.p.status as WordStatus, proficiency: r.p.proficiency }));
-  const fresh = freshRows.map((r) => ({ w: r.w, status: "new" as WordStatus, proficiency: r.p?.proficiency ?? 0 }));
+  let due: { w: WordRow; status: WordStatus; proficiency: number }[] = [];
+  let fresh: { w: WordRow; status: WordStatus; proficiency: number }[] = [];
+  if (needsDueFresh) {
+    const dueRows = await db
+      .select({ w: words, p: wordProgress })
+      .from(words)
+      .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
+      .where(and(deckFilter, ne(wordProgress.status, "new"), eq(wordProgress.known, false), lte(wordProgress.nextReviewAt, now)))
+      .orderBy(asc(wordProgress.nextReviewAt))
+      .limit(size);
+
+    const freshRows = await db
+      .select({ w: words, p: wordProgress })
+      .from(words)
+      .leftJoin(wordProgress, eq(wordProgress.wordId, words.id))
+      .where(and(deckFilter, or(isNull(wordProgress.id), and(eq(wordProgress.status, "new"), eq(wordProgress.known, false)))))
+      .orderBy(asc(words.difficulty), asc(words.id))
+      .limit(size);
+
+    due = dueRows.map((r) => ({ w: r.w, status: r.p.status as WordStatus, proficiency: r.p.proficiency }));
+    fresh = freshRows.map((r) => ({ w: r.w, status: "new" as WordStatus, proficiency: r.p?.proficiency ?? 0 }));
+  }
 
   // 错题复习：从答错过（wrongCount > 0）的词里按「权重 w × 随机权重」抽取（Issue #60），
   // 高频错词更容易被抽中，但每次组合都不一样；已攻克且未到复查期的词不参与抽样；
@@ -198,8 +207,9 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
     if (wrongRows.length === 0) throw new Error("还没有错题记录：先正常练习，答错的单词会出现在这里。");
     selected = wrongRows.map((r) => ({ w: r.w, status: r.p.status as WordStatus, proficiency: r.p.proficiency }));
   } else if (input.kind === "weak" || input.kind === "weak_dictation") {
-    // 薄弱词精确复习（Issue #105）：题目 = 统计页 Top 12 的集合与顺序；
-    // 跳过攻克未到期词，不补位；忽略 deckId（Top 12 是全词库的），
+    // 薄弱词精确复习（Issue #105）：题目 = 统计页 Top 12 去掉攻克休整词的子集
+    //（Issue #168 D-2：同一查询、同一顺序，但会话侧再去掉攻克休整词且不补位，
+    // 故不一定是同一组词）；忽略 deckId（Top 12 是全词库的），
     // 一节最多 12 题，不受默认 size=10 截断；0 个可复习时抛友好错误，不回落。
     const weak = await getWeakWords(uid);
     // MF-2：Top 12 为空（全新词库/全是新词）与「全在休整期」是两种情况，
@@ -262,12 +272,10 @@ export async function createSession(input: CreateSessionInput): Promise<ClientSe
   if (input.kind !== "weak" && input.kind !== "weak_dictation") selected = shuffle(selected);
 
   // 干扰项只从当前用户自己的词库中取，避免跨账号泄露
-  const pool = await db
-    .select()
-    .from(words)
-    .where(eq(words.userId, uid))
-    .orderBy(sql`random()`)
-    .limit(80);
+  // Issue #168 A-10：按 id 随机取样——先只对 id 列 ORDER BY random() 取 80 个 id，
+  // 再按主键取行，避免每次建会话都对全表行做随机排序
+  const poolIds = await db.select({ id: words.id }).from(words).where(eq(words.userId, uid)).orderBy(sql`random()`).limit(80);
+  const pool = poolIds.length ? await db.select().from(words).where(inArray(words.id, poolIds.map((r) => r.id))) : [];
 
   // 各题型的强制模式：dictation / wrong_dictation / review_dictation / new_dictation / weak_dictation 均为整组纯拼写听写
   const forceModes: (QuizMode | undefined)[] = selected.map(() => {
@@ -361,7 +369,8 @@ export async function submitAnswer(input: SubmitAnswerInput): Promise<AnswerResu
     const srsNext = practiceOnly ? prev : applyReview(prev, q.mode, quality, now);
     // 高频错词权重与攻克模型（Issue #60）：只在普通作答会话中推进；
     // 错词池内的词（答错过，或本次答错）按攻克阶梯排期，取代基础 SRS 的间隔
-    const weightNext = practiceOnly ? toWeight(existing) : applyWeightReview(toWeight(existing), q.mode, correct, now);
+    // Issue #168 A-7：把 quality 传给权重模型，提示/犹豫答对的拼对不计 s
+    const weightNext = practiceOnly ? toWeight(existing) : applyWeightReview(toWeight(existing), q.mode, correct, now, quality);
     const inWrongPool = prev.wrongCount > 0 || !correct;
     const next: ProgressState = practiceOnly
       ? prev
@@ -536,7 +545,23 @@ export async function finishSession(sessionId: number): Promise<SessionSummary> 
     }
 
     // 错题复习结算：不结算完成奖励、不更新玩家数据与每日统计、不触发成就
-    const practiceOnly = session.kind === "wrong" || session.kind === "wrong_dictation";
+    // Issue #168 A-8：陈旧会话里残留的已知词——建会话后、答完前被标熟悉的词，
+    // 逐题已是 practiceOnly（不发奖、不计统计），结算时若本场全部作答均为
+    // known 词，同样不发完成奖励、不计 sessionsCompleted、不触发成就。
+    // 判定以结算时刻的 known 为准；任一作答词无进度行或未标熟悉，即按正常结算。
+    let practiceOnly = session.kind === "wrong" || session.kind === "wrong_dictation";
+    if (!practiceOnly && session.answered > 0) {
+      const answeredIds = session.questions.filter((q) => q.answered).map((q) => q.wordId);
+      if (answeredIds.length === session.answered) {
+        const answeredProgress = await tx
+          .select({ wordId: wordProgress.wordId, known: wordProgress.known })
+          .from(wordProgress)
+          .where(and(eq(wordProgress.userId, uid), inArray(wordProgress.wordId, answeredIds)));
+        if (answeredProgress.length === answeredIds.length && answeredProgress.every((r) => r.known)) {
+          practiceOnly = true;
+        }
+      }
+    }
     const bonus = practiceOnly ? { coins: 0, xp: 0, reasons: [] as string[] } : sessionBonus({ total: session.total, answered: session.answered, correct: session.correct });
     const completed = session.answered >= session.total;
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -78,9 +78,14 @@ function Heatmap({ points }: { points: DailyStatPoint[] }) {
 }
 
 function WeakWords({ words, totalWords }: { words: WeakWord[]; totalWords: number }) {
-  // now 取首帧快照：render 里直接调 Date.now() 会触发 react-hooks/purity；
-  // hook 必须放在 early return 之前，否则违反 rules-of-hooks
-  const [nowMs] = useState(() => Date.now());
+  // now 取首帧快照：render 里直接调 Date.now() 会触发 react-hooks/purity；hook 必须放在 early return 之前，否则违反 rules-of-hooks。
+  // Issue #168 D-5：首帧快照永不更新时，休整到期边界处按钮计数会与会话题数差 1——
+  // 每 30 秒刷新一次快照，把时滞窗口收窄到 30 秒内；剩余 ≤30 秒的时滞已知接受。
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   if (words.length === 0) {
     return (
       <Card className="p-8 text-center">

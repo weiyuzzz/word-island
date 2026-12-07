@@ -525,7 +525,8 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
     const srsNext = practiceOnly ? prev : applyReview(prev, q.mode, quality, now);
     // 高频错词权重与攻克模型（Issue #60 MF-1）：探索作答与学习会话同样推进权重模型；
     // 错词池内的词（答错过，或本次答错）按攻克阶梯排期，取代基础 SRS 的间隔
-    const weightNext = practiceOnly ? toWeight(existing) : applyWeightReview(toWeight(existing), q.mode, correct, now);
+    // Issue #168 A-7：把 quality 传给权重模型，提示/犹豫答对的拼对不计 s
+    const weightNext = practiceOnly ? toWeight(existing) : applyWeightReview(toWeight(existing), q.mode, correct, now, quality);
     const inWrongPool = prev.wrongCount > 0 || !correct;
     const next: ProgressState = practiceOnly
       ? prev
