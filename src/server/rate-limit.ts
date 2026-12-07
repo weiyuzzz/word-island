@@ -316,24 +316,45 @@ export function resetAdminConfirmFailures(adminId: number): void {
 }
 
 /**
- * 从请求头取客户端 IP（Issue #163）：只信任反代追加的值。
+ * 从请求头取客户端 IP（Issue #163 + #162/#163 后续：TRUST_PROXY）。
  *
- * 旧实现无条件取 x-forwarded-for 首项——首项是客户端可任意填写的值，
- * 每次换一个伪造首项就能换一个限流桶，IP 维度限流形同虚设。
- * 新优先级：
- * 1. `CF-Connecting-IP` / `True-Client-IP`：Cloudflare 在边缘改写为
- *    真实客户端 IP，客户端自带的值到不了应用（Cloudflare Tunnel 部署）；
- * 2. `x-forwarded-for` **末项**：反代把直连它的对端 IP 追加到末尾，
- *    只有这一项不是客户端能伪造的；前面的项全部忽略；
- * 3. `x-real-ip`；4. 缺失为 "unknown"（调用方按既有约定跳过 IP 维度）。
+ * 部署方式决定 IP 头是否可信，部署者用环境变量 TRUST_PROXY 声明：
+ * - 直连模式（默认，TRUST_PROXY 未设置或为 false）：Tailscale / 路由器
+ *   端口转发等直连部署。客户端自带的 XFF / CF-Connecting-IP /
+ *   True-Client-IP / x-real-ip 一律不信任，直接返回 "unknown"，调用方
+ *   按既有约定跳过 IP 维度（只按用户名 / 每用户维度限流）。直连时
+ *   Next.js Server Actions / Route Handlers 不暴露连接对端 IP，所以
+ *   没有更可信的 IP 可取——返回 "unknown" 是唯一不误伤的选项。
+ * - 代理模式（TRUST_PROXY=true）：Cloudflare Tunnel / 反向代理在前。
+ *   只信任反代追加的值，优先级如下：
+ *   1. `CF-Connecting-IP` / `True-Client-IP`：Cloudflare 在边缘改写为
+ *      真实客户端 IP，客户端自带的值到不了应用（Cloudflare Tunnel 部署）；
+ *   2. `x-forwarded-for` **末项**：反代把直连它的对端 IP 追加到末尾，
+ *      只有这一项不是客户端能伪造的；前面的项全部忽略；
+ *   3. `x-real-ip`；4. 缺失为 "unknown"（调用方按既有约定跳过 IP 维度）。
  *
- * 假设与残留风险：要求头到达应用时至少经过一层追加型反代
- * （Cloudflare Tunnel / 反向代理），或直连时根本没有这些头
- * （Tailscale 推荐部署）。若完全无反代且直连公网，客户端自带的
- * XFF/CF 头仍是自选值——Next.js Server Actions / Route Handlers
- * 不暴露连接对端 IP，此情况无法在应用内关闭；直接暴露公网本就
- * 是部署文档不推荐的方式（见 docs/deploy-raspberry-pi.md）。
+ * 旧实现（#163 之前）无条件取 x-forwarded-for 首项——首项是客户端可
+ * 任意填写的值，每次换一个伪造首项就能换一个限流桶，IP 维度限流形同
+ * 虚设。#163 修为末项优先，但仍假设“头到达应用时至少经过一层追加型
+ * 反代”；直连部署下客户端自带的头仍是自选值——本变量关闭了这一残留
+ * 口子：直连部署直接忽略所有 IP 头。
+ *
+ * 绝不在 "unknown" 上 fail-closed：Tailscale / 直连部署正常情况下根本
+ * 不带这些头，fail-closed 会拦住全部直连流量（推荐部署方式本身）。
+ * 用户名 / 每用户维度限流在两种模式下都照常生效。
+ * 部署说明见 docs/deploy-raspberry-pi.md「限流 IP 信任设置」。
  */
+
+/**
+ * 部署是否声明了“应用前面有可信反代”（Cloudflare Tunnel / 反向代理）。
+ * TRUST_PROXY=true / 1 / yes（大小写不敏感）时为代理模式；未设置或
+ * 其它值时为直连模式（默认）。`env` 参数仅供单测注入，生产调用方
+ * 不传（默认读 process.env，与 ai.ts / session.ts 的读法一致）。
+ */
+export function isProxyTrusted(env: Record<string, string | undefined> = process.env): boolean {
+  const value = env.TRUST_PROXY?.trim().toLowerCase();
+  return value === "true" || value === "1" || value === "yes";
+}
 
 /**
  * 注册限流（#162）：同一出口 IP 一小时内注册满 REGISTER_IP_MAX_ATTEMPTS 次
@@ -351,7 +372,10 @@ export function checkRegisterRateLimit(ip?: string, nowMs = Date.now()): void {
   }
 }
 
-export function clientIpFromHeaders(headers: Headers): string {
+export function clientIpFromHeaders(headers: Headers, env: Record<string, string | undefined> = process.env): string {
+  // 直连模式（默认）：不信任任何客户端自带的 IP 头，直接返回 "unknown"，
+  // 调用方跳过 IP 维度。见上方 TRUST_PROXY 说明。
+  if (!isProxyTrusted(env)) return "unknown";
   const cloudflareIp =
     headers.get("cf-connecting-ip")?.trim() || headers.get("true-client-ip")?.trim();
   if (cloudflareIp) return cloudflareIp;
