@@ -387,7 +387,6 @@ describe("#154 后续：setFamiliarity / 备份恢复的残留竞态", () => {
       await client.query("BEGIN");
       await client.query("SELECT id FROM words WHERE id = $1 FOR UPDATE", [oldWordId]);
       let done = false;
-      let caught: unknown = null;
       const raidP = resolveRaidWave(raid!.id, 0, wrongIndex).then(
         (s) => {
           done = true;
@@ -395,7 +394,6 @@ describe("#154 后续：setFamiliarity / 备份恢复的残留竞态", () => {
         },
         (e) => {
           done = true;
-          caught = e;
           throw e;
         },
       );
@@ -407,7 +405,6 @@ describe("#154 后续：setFamiliarity / 备份恢复的残留竞态", () => {
       await db.update(islandRaids).set({ waves: rewritten }).where(eq(islandRaids.id, raid!.id));
       await client.query("COMMIT");
       await expect(raidP).rejects.toThrow("波次数据已变化，请重试");
-      expect(caught).toBeInstanceOf(Error);
       // 事务整体回滚：旧词与新词都无进度行写入，本场仍 active、未结算。
       expect(await progressOf(oldWordId)).toBeNull();
       expect(await progressOf(newWord.id)).toBeNull();

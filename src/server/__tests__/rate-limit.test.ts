@@ -144,6 +144,8 @@ describe("sanitizeError 透传鉴权与限流信息", () => {
       "今日 AI 解析次数已用完，请明天再试",
     );
     expect(sanitizeError(new RateLimitError("请求过于频繁，请稍后再试", 60_000))).toBe("请求过于频繁，请稍后再试");
+    // #154 后续：保卫战波次数据变化的可重试错误也要原样透传
+    expect(sanitizeError(new Error("波次数据已变化，请重试"))).toBe("波次数据已变化，请重试");
     // 未知错误仍抹掉细节
     expect(sanitizeError(new Error("boom https://secret.example/x?api-key=abc"))).toBe("操作失败，请稍后重试");
   });
