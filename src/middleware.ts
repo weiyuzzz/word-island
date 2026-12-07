@@ -15,6 +15,16 @@ export function middleware(req: NextRequest) {
   // 让带“须改密”标志的用户在服务端就被钉到 /change-password。
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-pathname", pathname);
+  // Issue #205：书架已收进书屿内，旧路由重定向到书屿的书架切换页。
+  // 必须在中间件做：根 loading.tsx 让外壳先以 200 流出，页面级 redirect()
+  // 只会变成客户端跳转；中间件在渲染前拦截才能返回真正的 HTTP 307。
+  // 放鉴权之前只做旧路由归一化；登录跳回目前不带 next 参数，目标与其它深链一样在登录后丢失（既有行为，#205 不改）。
+  if (pathname === "/bookshelf") {
+    const url = req.nextUrl.clone();
+    url.pathname = "/reading";
+    url.search = "?tab=bookshelf";
+    return NextResponse.redirect(url);
+  }
   if (PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
     return NextResponse.next({ request: { headers: requestHeaders } });
   }

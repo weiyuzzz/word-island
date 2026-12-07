@@ -432,7 +432,7 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
     <div className="mx-auto max-w-[65ch]" onMouseUp={captureSelection} onTouchEnd={captureSelection}>
       {/* 头部 */}
       <div className="mb-6">
-        <Link href={book ? "/bookshelf" : "/reading"} className="inline-flex items-center gap-1 text-sm text-slate-500 transition hover:text-ocean-600">
+        <Link href={book ? "/reading?tab=bookshelf" : "/reading"} className="inline-flex items-center gap-1 text-sm text-slate-500 transition hover:text-ocean-600">
           <ArrowLeft className="h-4 w-4" /> {book ? "书架" : "书屿"}
         </Link>
         <h1 className="mt-3 text-[32px] font-bold leading-[1.2] tracking-[-0.01em]">{article.title}</h1>
@@ -731,7 +731,7 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
             <Link href="/notes" className="flex-1">
               <Button variant="secondary" className="w-full">看拾贝笔记</Button>
             </Link>
-            <Link href={book ? "/bookshelf" : "/reading"} className="flex-1">
+            <Link href={book ? "/reading?tab=bookshelf" : "/reading"} className="flex-1">
               <Button className="w-full">{book ? "回书架" : "回书屿"}</Button>
             </Link>
           </div>
