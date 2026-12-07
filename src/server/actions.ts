@@ -3,7 +3,8 @@
 import { cookies, headers } from "next/headers";
 import type { ActionResult } from "@/lib/types";
 import type { ImportFormat, WordInput } from "@/lib/vocab/parse";
-import { claimLoginReward, updateDailyGoal } from "./dashboard";
+import { claimLoginReward, getStats, updateDailyGoal } from "./dashboard";
+import { buildShareCardData } from "@/lib/share-card";
 import { buildAt, buyTheme, claimIsleReward, lighthouseCheckIn, moveBuilding, placeFromInventory, removeBuilding, upgradeBuilding, windmillHarvest } from "./island";
 import { getRaidDetail, resolveRaidWave } from "./island-raid";
 import { createSession, finishSession, restoreKnownWord, selfAssess, setFamiliarity, submitAnswer } from "./study";
@@ -124,6 +125,11 @@ export async function updateDailyGoalAction(goal: number) {
   const parsed = schemas.updateDailyGoal.safeParse(goal);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
   return run(() => updateDailyGoal(parsed.data));
+}
+
+/** 打卡分享卡（Issue #139）：只读——取统计页同一份 getStats()，算今日打卡数据。 */
+export async function getTodayShareCardDataAction() {
+  return run(async () => buildShareCardData(await getStats()));
 }
 
 // ---------- 岛屿 ----------
