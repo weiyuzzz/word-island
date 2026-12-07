@@ -442,6 +442,13 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
         summary.skippedWordProgress += 1;
         continue;
       }
+      // #154 后续：写进度行前先锁单词行 + 进度行（锁顺序与 submitAnswer /
+      // setFamiliarity 一致：单词行 → 进度行），与并发的作答/标熟悉串行化。
+      // 否则恢复的盲写 upsert 会与并发写入交错：无行时答题方已按空 prev 算出
+      // next，恢复插入后再被其 onConflictDoUpdate 用空值覆盖（快照计数丢失）；
+      // 标熟悉的裸 insert 也会撞上恢复在途的插入行报 23505。
+      await tx.select({ id: words.id }).from(words).where(eq(words.id, wordId)).for("update");
+      await tx.select({ id: wordProgress.id }).from(wordProgress).where(eq(wordProgress.wordId, wordId)).for("update");
       const values = {
         userId: uid,
         wordId,
