@@ -112,6 +112,24 @@ cloudflared tunnel --url http://localhost:3000
 
 除非加一层反向代理 + 鉴权，否则不建议：应用虽有登录与管理员鉴权，但直接暴露公网仍可能被暴力破解或扫描利用，扫到端口的人至少能尝试登录你的账号。
 
+### 限流 IP 信任设置（TRUST_PROXY）
+
+登录 / 注册 / TTS 的 IP 维度限流要从请求头取客户端 IP，而 IP 头只有在
+反代后面才是可信的——直连时客户端可以自己填任意 `X-Forwarded-For` /
+`CF-Connecting-IP`。部署方式决定信任与否，部署者在 `.env` 里声明：
+
+| 部署方式 | 设置 | 行为 |
+| --- | --- | --- |
+| Tailscale 直连（推荐） | 不设（默认） | 忽略所有 IP 头，IP 维度限流跳过；用户名 / 每用户维度照常生效 |
+| 路由器端口转发直连 | 不设（默认） | 同上 |
+| Cloudflare Tunnel | `TRUST_PROXY=true` | 信任 Cloudflare 追加的 IP（`CF-Connecting-IP` 优先，其次 XFF 末项） |
+| 自建反向代理（Nginx 等） | `TRUST_PROXY=true` | 信任反代追加的 IP（XFF 末项，其次 `x-real-ip`） |
+
+只在应用前面确实有 Cloudflare Tunnel 或反向代理时才设 `true`——直连
+部署设 `true` 会让客户端伪造的 IP 头重新生效，IP 维度限流可被绕过
+（Issue #163）。无论哪种模式，拿不到可信 IP 时都不会直接拦请求
+（不 fail-closed），只是跳过 IP 维度；用户名 / 每用户维度限流不受影响。
+
 ## 备份
 
 生产备份（定时、保留策略、异地拷贝、恢复演练、回滚）见
