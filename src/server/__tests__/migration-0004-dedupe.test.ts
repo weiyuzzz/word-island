@@ -22,7 +22,7 @@ import { resetMigrationsFlagForTest, runMigrations } from "@/db/migrate";
  *
  * 旧库模拟：清空后只执行 0000–0003 的 SQL 文件，并按 journal 的 when
  * 写入迁移记录（hash 取文件 sha256，与 migrator 的算法一致），再插
- * 重复行；随后调真实的 runMigrations()（跑 0004–0011）。
+ * 重复行；随后调真实的 runMigrations()（跑 0004–0012）。
  * setup 放在 it 内（不用 beforeAll），避开冷库 beforeAll 10 秒 hook
  * 超时的已知 flaky。
  */
@@ -136,7 +136,7 @@ describe("迁移 0004 去重清理（Issue #159）", () => {
     resetMigrationsFlagForTest();
     await runMigrations();
 
-    expect(await migrationCount()).toBe(12);
+    expect(await migrationCount()).toBe(13);
     expect(await uniqueIndexExists("explorations_user_active_idx")).toBe(true);
     expect(await uniqueIndexExists("island_raids_user_day_idx")).toBe(true);
 
@@ -180,7 +180,7 @@ describe("迁移 0004 去重清理（Issue #159）", () => {
     // 幂等：再跑一次迁移，全部跳过，行数不变。
     resetMigrationsFlagForTest();
     await runMigrations();
-    expect(await migrationCount()).toBe(12);
+    expect(await migrationCount()).toBe(13);
     const active1001Again = await rows<{ id: number }>(
       sql`SELECT "id" FROM "explorations" WHERE "user_id" = 1001 AND "status" = 'active'`,
     );
@@ -196,7 +196,7 @@ describe("迁移 0004 去重清理（Issue #159）", () => {
     resetMigrationsFlagForTest();
     await runMigrations();
 
-    expect(await migrationCount()).toBe(12);
+    expect(await migrationCount()).toBe(13);
     expect(await uniqueIndexExists("explorations_user_active_idx")).toBe(true);
     expect(await uniqueIndexExists("island_raids_user_day_idx")).toBe(true);
     const active = await rows<{ id: number }>(
@@ -213,7 +213,7 @@ describe("迁移 0004 去重清理（Issue #159）", () => {
     await emptyDb();
     resetMigrationsFlagForTest();
     await runMigrations();
-    expect(await migrationCount()).toBe(12);
+    expect(await migrationCount()).toBe(13);
 
     // 模拟“旧版 0004 文件”的 hash：把记录改成假值。
     const when0004 = JOURNAL.entries[4].when;
@@ -223,7 +223,7 @@ describe("迁移 0004 去重清理（Issue #159）", () => {
     resetMigrationsFlagForTest();
     await runMigrations();
 
-    expect(await migrationCount()).toBe(12);
+    expect(await migrationCount()).toBe(13);
     const kept = await rows<{ hash: string }>(
       sql`SELECT hash FROM drizzle.__drizzle_migrations WHERE created_at = ${when0004}`,
     );
