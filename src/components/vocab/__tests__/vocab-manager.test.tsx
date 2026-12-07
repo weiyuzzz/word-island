@@ -108,3 +108,26 @@ describe("VocabManager 词库切换竞态（Issue #16）", () => {
     expect(screen.queryByText("banana-new")).not.toBeNull();
   });
 });
+
+describe("VocabManager 释义分行（Issue #160）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("词卡列表多词性释义分行显示，无 \\n 杂字", async () => {
+    const multi = { ...word(1, 1, "study"), meaning: "n. 学习；研究\\nv. 学习；研究" };
+    mockedGetWords.mockResolvedValue({ ok: true, data: { items: [multi], total: 1 } });
+
+    const { container } = render(
+      <ToastProvider>
+        <VocabManager initialDecks={[deck(1, "词库A")]} initialDeckId={1} initialAudioStats={{ total: 0, cached: 0 }} aiEnabled={false} />
+      </ToastProvider>,
+    );
+
+    expect(await screen.findByText("study")).not.toBeNull();
+    expect(container.textContent).not.toContain("\\n");
+    expect(container.textContent).toContain("n.");
+    expect(container.textContent).toContain("v.");
+    expect(container.textContent).toContain("学习；研究");
+  });
+});

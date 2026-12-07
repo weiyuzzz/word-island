@@ -12,6 +12,7 @@ import { ShareCheckinCardButton } from "../share-checkin-card-button";
 import type { ShareCardData } from "@/lib/share-card";
 import { Button, Card, CoinIcon, FamiliarityTag, Pill, ProgressBar, Ring, STATUS_TONE, SpeakButton, speak, useImmersive, useToast } from "../ui";
 import { ConfirmDialog, useConfirm } from "../confirm-dialog";
+import { MeaningLines, formatMeaningInline } from "../vocab/meaning-lines";
 
 interface Props {
   session: ClientSession;
@@ -219,7 +220,7 @@ function Prompt({ q }: { q: ClientQuestion }) {
   if (q.mode === "zh2en") {
     return (
       <div className="text-center">
-        <h2 className="text-3xl font-bold tracking-tight md:text-4xl">{q.meaning}</h2>
+        <h2 className="text-3xl font-bold tracking-tight md:text-4xl"><MeaningLines meaning={q.meaning} /></h2>
         {q.pos && (
           <div className="mt-2">
             <Pill tone="slate">{q.pos}</Pill>
@@ -239,7 +240,7 @@ function Prompt({ q }: { q: ClientQuestion }) {
           {parts[1]}
         </p>
         <p className="mt-4 text-sm text-slate-500">
-          提示：{q.meaning} {q.pos && <span className="text-slate-400">({q.pos})</span>}
+          提示：<MeaningLines meaning={q.meaning} /> {q.pos && <span className="text-slate-400">({q.pos})</span>}
         </p>
         <p className="mt-2 text-sm text-slate-400">根据上下文选择正确的单词</p>
       </div>
@@ -247,7 +248,7 @@ function Prompt({ q }: { q: ClientQuestion }) {
   }
   return (
     <div className="text-center">
-      <h2 className="text-3xl font-bold tracking-tight md:text-4xl">{q.meaning}</h2>
+      <h2 className="text-3xl font-bold tracking-tight md:text-4xl"><MeaningLines meaning={q.meaning} /></h2>
       {q.pos && (
         <div className="mt-2">
           <Pill tone="slate">{q.pos}</Pill>
@@ -377,7 +378,7 @@ function DictationView({ target, typed, onType, attempt, stage, locked, pending,
           <div className="mx-auto mt-4 max-w-md rounded-2xl border border-dashed border-slate-300 p-4 text-center">
             {phonetic && <div className="font-mono text-sm text-slate-400">{phonetic}</div>}
             <div className="mt-1 inline-flex items-center gap-2">
-              <span className="text-base font-medium">{meaning}</span>
+              <span className="text-base font-medium"><MeaningLines meaning={meaning} /></span>
               <SpeakButton text={target} size="sm" />
             </div>
           </div>
@@ -757,7 +758,7 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
                   {summary.wrongWords.map((w) => (
                     <span key={w.id} className="inline-flex items-center gap-1.5 rounded-xl bg-coral-100/70 px-3 py-1.5 text-sm">
                       <span className="font-semibold">{w.word}</span>
-                      <span className="text-slate-500">{w.meaning}</span>
+                      <span className="text-slate-500">{formatMeaningInline(w.meaning)}</span>
                       <SpeakButton text={w.word} size="sm" className="h-6 w-6 bg-white" />
                     </span>
                   ))}
@@ -869,7 +870,7 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
                   )}
                 >
                   <span className={cn("grid h-7 w-7 shrink-0 place-items-center rounded-lg text-xs font-bold", isCorrect ? "bg-leaf-500 text-white" : isWrong ? "bg-coral-500 text-white" : "bg-slate-100 text-slate-500")}>{isCorrect ? <Check className="h-4 w-4" /> : isWrong ? <X className="h-4 w-4" /> : i + 1}</span>
-                  <span className="flex-1">{opt}</span>
+                  <span className="flex-1">{q.mode === "en2zh" || q.mode === "listen" ? formatMeaningInline(opt) : opt}</span>
                 </button>
               );
             })}
@@ -927,7 +928,7 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
             <span className="flex min-w-0 items-center gap-2 text-sm">
               <span className="truncate font-semibold">{result.word.word}</span>
               <FamiliarityTag proficiency={result.proficiency} />
-              <span className="hidden truncate text-slate-500 sm:inline">{result.word.meaning}</span>
+              <span className="hidden truncate text-slate-500 sm:inline">{formatMeaningInline(result.word.meaning)}</span>
               {!result.alreadyAnswered && (
                 <>
                   {result.reward.coins + result.reward.streakBonus > 0 && (
@@ -1003,7 +1004,7 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
                   </div>
                 </div>
               </div>
-              <p className="mt-3 text-base font-medium">{result.word.meaning}</p>
+              <p className="mt-3 text-base font-medium"><MeaningLines meaning={result.word.meaning} /></p>
               {result.word.example && (
                 <div className="mt-3 rounded-2xl bg-slate-50 p-3 text-sm leading-relaxed">
                   <p className="text-slate-700">

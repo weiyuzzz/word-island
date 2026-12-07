@@ -7,6 +7,7 @@ import type { GardenPlant } from "@/lib/game/model";
 import { GARDEN_CAMERA, GRASS_GROUND, WorldCanvas } from "@/components/world/world-canvas";
 import { buildGardenFrame, clampToPlot, layoutPlant } from "./garden-world";
 import { clearPlantPositions, setPlantPosition, usePlantPositions } from "./plant-positions";
+import { formatMeaningInline } from "../vocab/meaning-lines";
 
 interface Props {
   plants: GardenPlant[];
@@ -50,7 +51,7 @@ export function Garden3D({ plants, selectedId, onSelect }: Props) {
   );
 
   const a11yItems = useMemo(
-    () => plants.map((p) => ({ id: `p:${p.id}`, label: `${p.word} ${p.meaning}，查看单词详情` })),
+    () => plants.map((p) => ({ id: `p:${p.id}`, label: `${p.word} ${formatMeaningInline(p.meaning)}，查看单词详情` })),
     [plants],
   );
 

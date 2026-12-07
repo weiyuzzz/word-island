@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { formatMeaningInline } from "../vocab/meaning-lines";
 import {
   castTarget,
   clamp,
@@ -32,6 +33,8 @@ interface BattleCanvasProps {
   regionKey: string;
   phase: CanvasPhase;
   options: string[];
+  /** 选项是否为释义串（en2zh/listen 模式）：是则绘制前按词性扁平化，避免字面 `\n` 被画出来 */
+  optionsAreMeanings?: boolean;
   chosen: string | null;
   correctAnswer: string | null;
   pending: boolean;
@@ -45,6 +48,7 @@ interface SceneState {
   regionKey: string;
   phase: CanvasPhase;
   options: string[];
+  optionsAreMeanings?: boolean;
   chosen: string | null;
   correctAnswer: string | null;
   pending: boolean;
@@ -767,7 +771,9 @@ class SceneEngine {
       ctx.font = FONT;
       ctx.fillStyle = tone.text;
       ctx.textAlign = "left";
-      const lines = wrapLabel(ctx, label, Math.max(40, box.w - 22 - 20));
+      // 选项文本：只改绘制用文本，正误/选中比较仍用原串 label
+      const display = this.state.optionsAreMeanings ? formatMeaningInline(label) : label;
+      const lines = wrapLabel(ctx, display, Math.max(40, box.w - 22 - 20));
       const lineH = 15;
       const startY = box.h / 2 - ((lines.length - 1) * lineH) / 2;
       lines.forEach((line, li) => ctx.fillText(line, 8 + badge + 8, startY + li * lineH));
@@ -792,14 +798,14 @@ class SceneEngine {
   }
 }
 
-export function BattleCanvas({ regionKey, phase, options, chosen, correctAnswer, pending, fxKey, fxKind, damage, onSubmit }: BattleCanvasProps) {
+export function BattleCanvas({ regionKey, phase, options, optionsAreMeanings, chosen, correctAnswer, pending, fxKey, fxKind, damage, onSubmit }: BattleCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<SceneEngine | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const engine = new SceneEngine(canvas, { regionKey, phase, options, chosen, correctAnswer, pending, onSubmit });
+    const engine = new SceneEngine(canvas, { regionKey, phase, options, optionsAreMeanings, chosen, correctAnswer, pending, onSubmit });
     engineRef.current = engine;
     engine.resizeFromElement();
     const ro = new ResizeObserver(() => engine.resizeFromElement());
@@ -815,8 +821,8 @@ export function BattleCanvas({ regionKey, phase, options, chosen, correctAnswer,
   }, []);
 
   useEffect(() => {
-    engineRef.current?.update({ regionKey, phase, options, chosen, correctAnswer, pending, onSubmit });
-  }, [regionKey, phase, options, chosen, correctAnswer, pending, onSubmit]);
+    engineRef.current?.update({ regionKey, phase, options, optionsAreMeanings, chosen, correctAnswer, pending, onSubmit });
+  }, [regionKey, phase, options, optionsAreMeanings, chosen, correctAnswer, pending, onSubmit]);
 
   useEffect(() => {
     if (!fxKind) return;
