@@ -10,6 +10,7 @@ import { cn, formatRelativeTime } from "@/lib/utils";
 import { getGardenAction } from "@/server/game-actions";
 import { Button, Card, EmptyState, Modal, Pill, ProgressBar, SpeakButton, STATUS_TONE, useToast } from "../ui";
 import { Garden3D } from "./garden-3d";
+import { MeaningLines, formatMeaningInline } from "../vocab/meaning-lines";
 import { useSceneMode } from "../world/use-scene-mode";
 
 const STAGES: (GardenStage | "all")[] = ["all", "seed", "sprout", "sapling", "tree", "bloom"];
@@ -84,7 +85,7 @@ function Plant({ plant, onClick }: { plant: GardenPlant; onClick: () => void }) 
         </svg>
       </div>
       <div className="mt-1 truncate text-sm font-semibold">{plant.word}</div>
-      <div className="truncate text-xs text-slate-400">{plant.meaning}</div>
+      <div className="truncate text-xs text-slate-400">{formatMeaningInline(plant.meaning)}</div>
       <div className="mt-1.5">
         <ProgressBar value={plant.proficiency} max={100} height="h-1.5" barClassName={plant.stage === "bloom" ? "bg-coral-400" : "bg-leaf-400"} />
       </div>
@@ -202,7 +203,7 @@ export function GardenView({ initial }: { initial?: GardenData }) {
                 <div className="mt-1 text-xs text-slate-400">{STAGE_META[detail.stage].note}</div>
               </div>
             </div>
-            <p className="text-lg font-medium">{detail.meaning}</p>
+            <p className="text-lg font-medium"><MeaningLines meaning={detail.meaning} /></p>
             {detail.example && (
               <div className="rounded-2xl bg-slate-50 p-3 text-sm leading-relaxed">
                 <p className="text-slate-700">{detail.example}</p>

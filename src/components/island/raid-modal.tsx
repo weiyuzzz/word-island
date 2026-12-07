@@ -7,6 +7,7 @@ import { Button, Modal, useToast } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { getRaidDetailAction, resolveRaidWaveAction } from "@/server/actions";
 import type { RaidSummary, RaidWave } from "@/lib/types";
+import { MeaningLines, formatMeaningInline } from "@/components/vocab/meaning-lines";
 
 /**
  * 岛屿保卫战：怪物潮一波波来袭，答对词题击退怪物，答错扣心。
@@ -137,7 +138,7 @@ export function RaidModal({ summary, open, onClose }: { summary: RaidSummary | n
                   </>
                 ) : (
                   <>
-                    <div className="text-xl font-semibold">{wave.meaning}</div>
+                    <div className="text-xl font-semibold"><MeaningLines meaning={wave.meaning} /></div>
                     <div className="mt-1 text-xs text-slate-400">选择对应的英文单词击退它</div>
                   </>
                 )}
@@ -162,7 +163,7 @@ export function RaidModal({ summary, open, onClose }: { summary: RaidSummary | n
                         revealed && !isCorrect && !chosen && "border-slate-100 bg-white opacity-50",
                       )}
                     >
-                      {opt}
+                      {wave.mode === "en2zh" ? formatMeaningInline(opt) : opt}
                     </button>
                   );
                 })}
