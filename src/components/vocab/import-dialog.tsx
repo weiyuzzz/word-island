@@ -10,6 +10,7 @@ import { cn, normalizeWord } from "@/lib/utils";
 import { checkCrossDeckDuplicatesAction, generateExamplesAction, importWordsAction, matchPastedWordsAction } from "@/server/actions";
 import { Button, Modal, useToast } from "../ui";
 import { ExampleSentences } from "./example-sentences";
+import { formatMeaningInline } from "./meaning-lines";
 
 interface Props {
   open: boolean;
@@ -676,7 +677,7 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {preview.items.slice(0, 12).map((it) => (
                     <span key={it.word} className="rounded-lg bg-slate-100 px-2 py-0.5 text-xs">
-                      {it.word} <span className="text-slate-400">{it.meaning.slice(0, 10)}</span>
+                      {it.word} <span className="text-slate-400">{formatMeaningInline(it.meaning).slice(0, 10)}</span>
                     </span>
                   ))}
                   {preview.items.length > 12 && <span className="text-xs text-slate-400">… 共 {preview.items.length} 个</span>}

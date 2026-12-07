@@ -14,6 +14,7 @@ import { Button, Card, EmptyState, Modal, Pill, ProgressBar, STATUS_TONE, SpeakB
 import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 import { ImportDialog } from "./import-dialog";
 import { ExampleSentences } from "./example-sentences";
+import { MeaningLines } from "./meaning-lines";
 import { InboxView } from "./inbox-view";
 
 const STATUS_FILTERS: { key: WordStatus | "all"; label: string }[] = [
@@ -501,7 +502,7 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
                         </div>
                         <SpeakButton text={w.word} size="sm" />
                       </div>
-                      <p className="mt-2 line-clamp-2 text-sm text-slate-600">{w.meaning}</p>
+                      <p className="mt-2 line-clamp-2 text-sm text-slate-600"><MeaningLines meaning={w.meaning} /></p>
                       <div className="mt-3 flex items-center gap-2">
                         <Pill tone={STATUS_TONE[w.status]}>{STATUS_META[w.status].label}</Pill>
                         <ProgressBar value={w.proficiency} max={100} height="h-1.5" className="flex-1" barClassName={w.status === "mastered" ? "bg-leaf-500" : "bg-ocean-400"} />
@@ -550,7 +551,7 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
               </div>
               <Pill tone={STATUS_TONE[detail.status]}>{STATUS_META[detail.status].label}</Pill>
             </div>
-            <p className="text-lg font-medium">{detail.meaning}</p>
+            <p className="text-lg font-medium"><MeaningLines meaning={detail.meaning} /></p>
             {detail.example && (
               <div className="rounded-2xl bg-slate-50 p-3 text-sm leading-relaxed">
                 <p className="text-slate-700">{detail.example}</p>

@@ -127,10 +127,13 @@ describe("TTS 按用户/IP 限流（单例）", () => {
     expect(() => checkTtsAccess(7, "1.2.3.4")).not.toThrow();
   });
 
-  it("clientIpFromHeaders 取 x-forwarded-for 末项（#163：首项可伪造）", () => {
+  it("clientIpFromHeaders 取 x-forwarded-for 末项（#163：首项可伪造，代理模式）", () => {
+    // 代理模式（TRUST_PROXY=true）才信任反代追加的头；直连模式见
+    // ip-trust-env-162-163.test.ts。
+    const proxyEnv = { TRUST_PROXY: "true" };
     const h = new Headers({ "x-forwarded-for": "203.0.113.1, 10.0.0.1" });
-    expect(clientIpFromHeaders(h)).toBe("10.0.0.1");
-    expect(clientIpFromHeaders(new Headers())).toBe("unknown");
+    expect(clientIpFromHeaders(h, proxyEnv)).toBe("10.0.0.1");
+    expect(clientIpFromHeaders(new Headers(), proxyEnv)).toBe("unknown");
   });
 });
 
