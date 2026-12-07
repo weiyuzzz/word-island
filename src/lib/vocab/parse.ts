@@ -120,6 +120,10 @@ function sanitizeItem(raw: Record<string, unknown>, line: number): { item?: Word
   if (!word) return { issue: { line, reason: "缺少单词（word）" } };
   if (!meaning) return { issue: { line, reason: `「${word}」缺少释义（meaning）` } };
   if (word.length > 64) return { issue: { line, reason: `「${word.slice(0, 20)}…」单词过长` } };
+  // Issue #168 A-12：导入路径同样执行释义 256 字上限，与手动加词的 WORD_INPUT
+  //（validate.ts）一致；超长按条目报错、不截断——与单词过长的处理相同，
+  // 避免静默丢内容（粘贴确认导入走 importWords JSON 路径，同样经此校验）
+  if (meaning.length > 256) return { issue: { line, reason: `「${word.slice(0, 20)}…」释义过长（超过 256 字）` } };
   return {
     item: {
       word,
