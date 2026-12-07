@@ -320,6 +320,8 @@ function isKnownError(e: unknown): boolean {
     msg.includes("今日 AI 解析次数已用完") ||
     // #9：登录限流错误同样透传，否则登录页永远只显示通用文案
     msg.includes("登录失败次数过多") ||
+    // #161：二次确认限流错误同样透传，否则二次验证页永远只显示通用文案
+    msg.includes("二次确认失败次数过多") ||
     msg.includes("单词已存在") ||
     msg.includes("未找到") ||
     // #105：薄弱词精确复习 0 个可复习时的友好错误，原样透传给用户

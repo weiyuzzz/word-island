@@ -3,6 +3,7 @@ import { cookies, headers } from "next/headers";
 import { db } from "@/db";
 import { sessions, users } from "@/db/schema";
 import { and, eq, gt } from "drizzle-orm";
+import { checkAdminConfirmRateLimit, recordAdminConfirmFailure, resetAdminConfirmFailures } from "./rate-limit";
 
 export const SESSION_COOKIE = "wi_session";
 /** 历史遗留 cookie 名：旧版 gate 直接把该 cookie 设为会话 token（Issue #10），
@@ -256,11 +257,18 @@ export async function markSessionAdminVerified(token: string): Promise<void> {
 /**
  * 管理员密码二次确认：校验当前登录管理员本人的密码，通过后把当前会话
  * 标记为已验证（30 分钟有效）。密码错误不透露账号是否存在，只报密码不对。
+ * Issue #161：先查限流再验密码——锁定期间直接抛 429，不取密码哈希、
+ * 不跑 scrypt；失败记一次，成功清零（与登录限流 #9 同一模式）。
  */
 export async function confirmAdminPassword(password: string): Promise<SessionUser> {
   const admin = await requireAdmin();
+  checkAdminConfirmRateLimit(admin.id);
   const [row] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, admin.id)).limit(1);
-  if (!row || !verifyPassword(password, row.passwordHash)) throw new Error("密码不正确，请重新输入");
+  if (!row || !verifyPassword(password, row.passwordHash)) {
+    recordAdminConfirmFailure(admin.id);
+    throw new Error("密码不正确，请重新输入");
+  }
+  resetAdminConfirmFailures(admin.id);
   const token = await currentSessionToken();
   if (!token) throw new Error("登录状态异常，请重试");
   await markSessionAdminVerified(token);
