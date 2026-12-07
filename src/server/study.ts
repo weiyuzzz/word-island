@@ -718,7 +718,10 @@ export type WordFamiliarity = "familiar" | "ok" | "stranger";
 export async function setFamiliarity(wordId: number, familiarity: WordFamiliarity): Promise<{ known: boolean }> {
   const uid = await currentUserId();
   return db.transaction(async (tx) => {
-    const [word] = await tx.select().from(words).where(and(eq(words.id, wordId), eq(words.userId, uid)));
+    // #154 后续：单词行也加行锁（锁顺序与 submitAnswer 一致：单词行 → 进度行）。
+    // 无进度行时进度行 FOR UPDATE 无行可锁，单词行锁才是串行化首标插入竞态的
+    // 关键——否则两路并发都读到“无行”、都走裸 insert，第二路撞 wordId 唯一键报 23505。
+    const [word] = await tx.select().from(words).where(and(eq(words.id, wordId), eq(words.userId, uid))).for("update");
     if (!word) throw new Error("单词已被删除");
     const [existing] = await tx
       .select()
@@ -729,7 +732,13 @@ export async function setFamiliarity(wordId: number, familiarity: WordFamiliarit
       if (existing) {
         await tx.update(wordProgress).set({ known: true }).where(eq(wordProgress.id, existing.id));
       } else {
-        await tx.insert(wordProgress).values({ userId: uid, wordId, known: true });
+        // 纵深防御：所有写进度行的路径现都先锁单词行，冲突已基本不可达；
+        // 但 onConflictDoUpdate 让万一仍有交错时语义与 insert 完全一致
+        // （只置 known=true），不再抛 23505。
+        await tx
+          .insert(wordProgress)
+          .values({ userId: uid, wordId, known: true })
+          .onConflictDoUpdate({ target: wordProgress.wordId, set: { known: true } });
       }
       return { known: true };
     }
@@ -748,6 +757,9 @@ export async function setFamiliarity(wordId: number, familiarity: WordFamiliarit
 export async function restoreKnownWord(wordId: number): Promise<boolean> {
   const uid = await currentUserId();
   return db.transaction(async (tx) => {
+    // #154 后续：先锁单词行再锁进度行（锁顺序与 submitAnswer / setFamiliarity
+    // 一致），与并发的作答/标熟悉/备份恢复串行化；行不存在时读空、不影响返回 false。
+    await tx.select({ id: words.id }).from(words).where(and(eq(words.id, wordId), eq(words.userId, uid))).for("update");
     const [p] = await tx
       .select()
       .from(wordProgress)

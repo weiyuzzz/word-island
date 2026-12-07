@@ -60,7 +60,15 @@ export function RaidModal({ summary, open, onClose }: { summary: RaidSummary | n
     if (!detail || !wave || answerState || pending) return;
     startTransition(async () => {
       const res = await resolveRaidWaveAction({ raidId: detail.id, waveIndex: detail.wavesResolved, answerIndex: index });
-      if (!res.ok) return toast({ kind: "error", title: res.error });
+      if (!res.ok) {
+        toast({ kind: "error", title: res.error });
+        // #154 后续：服务端按最新 waves 计分——波次数据已变化（或进度不同步）
+        // 时旧题目已失效，必须刷新详情再让用户重试，否则重试会按用户没见过
+        // 的新题目计分（可能误扣心或白得分）。
+        const fresh = await getRaidDetailAction(detail.id);
+        if (fresh.ok) setDetail(fresh.data);
+        return;
+      }
       const { hit, raid, settled: result } = res.data;
       setAnswerState({ index, hit });
       setTimeout(() => {
