@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { islandRaids, players, wordProgress, words } from "@/db/schema";
 import { initialProgress, initialWeightState } from "@/lib/game/srs";
 import { dateKey, shuffle } from "@/lib/utils";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import type { RaidSummary, RaidWave } from "@/lib/types";
 import { bumpDaily, ensureSeeded, lockPlayer } from "./player";
 import { currentUserId } from "./session";
@@ -19,11 +19,13 @@ const MONSTERS = ["👾", "👹", "👻", "🐙", "🦑", "🦇"];
 
 async function buildWaves(uid: number): Promise<RaidWave[]> {
   // 优先学习中的词（复习怪物潮最有效），不足时用全部词补
+  // #152：已标熟悉（known，Issue #98）的词永久退出怪物潮，两路查询都排除
+  // （无进度行 = 未标熟悉，照常入池；与 study.ts createSession 同口径）。
   const learning = await db
     .select({ id: words.id, word: words.word, meaning: words.meaning })
     .from(words)
     .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(eq(words.userId, uid), sql`${wordProgress.status} in ('learning','review')`))
+    .where(and(eq(words.userId, uid), sql`${wordProgress.status} in ('learning','review')`, eq(wordProgress.known, false)))
     .orderBy(asc(wordProgress.nextReviewAt))
     .limit(30);
   let pool = learning;
@@ -31,7 +33,8 @@ async function buildWaves(uid: number): Promise<RaidWave[]> {
     const all = await db
       .select({ id: words.id, word: words.word, meaning: words.meaning })
       .from(words)
-      .where(eq(words.userId, uid))
+      .leftJoin(wordProgress, eq(wordProgress.wordId, words.id))
+      .where(and(eq(words.userId, uid), or(isNull(wordProgress.id), eq(wordProgress.known, false))))
       .orderBy(sql`random()`)
       .limit(30);
     const seen = new Set(pool.map((p) => p.id));
@@ -155,40 +158,52 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
     // 首次出错 w=1.0，此后 w×1.5（上限 3.0），s、k 清零；
     // 熟练度/间隔/streak/lapses 与 conquered 一律不动（已攻克词照样 ×1.5、s/k 清零）。
     // SQL 的 CASE 按更新前 wrongCount 判断首错——UPDATE 的 SET 表达式均取旧行值。
+    // #152：陈旧怪物潮里残留的已知词——答错不进错词池（见下），答对也不拿
+    // 波次金币（WAVE_COINS）；胜利奖励 WIN_BONUS 是整场保卫战结算账本，
+    // 不动（能打到胜利必有未知词，buildWaves 已排除已知词）。
+    // 进度行先读一次，两条分支共用（for update 行锁）。
+    const [existing] = await tx
+      .select()
+      .from(wordProgress)
+      .where(and(eq(wordProgress.wordId, wave.wordId), eq(wordProgress.userId, uid)))
+      .for("update");
+    const waveKnown = existing?.known === true;
     if (!hit) {
-      const init = initialProgress();
-      const wInit = initialWeightState();
-      await tx
-        .insert(wordProgress)
-        .values({
-          userId: uid,
-          wordId: wave.wordId,
-          status: init.status,
-          proficiency: init.proficiency,
-          streak: init.streak,
-          correctCount: init.correctCount,
-          wrongCount: 1,
-          weight: wInit.weight,
-          spellStreak: wInit.spellStreak,
-          reviewStreak: wInit.reviewStreak,
-          lapses: init.lapses,
-          intervalMinutes: init.intervalMinutes,
-          lastReviewedAt: null,
-          nextReviewAt: null,
-        })
-        .onConflictDoUpdate({
-          target: wordProgress.wordId,
-          set: {
-            wrongCount: sql`${wordProgress.wrongCount} + 1`,
-            weight: sql`case when ${wordProgress.wrongCount} = 0 then 1.0 else least(3.0, ${wordProgress.weight} * 1.5) end`,
-            spellStreak: 0,
-            reviewStreak: 0,
-          },
-        });
+      if (!waveKnown) {
+        const init = initialProgress();
+        const wInit = initialWeightState();
+        await tx
+          .insert(wordProgress)
+          .values({
+            userId: uid,
+            wordId: wave.wordId,
+            status: init.status,
+            proficiency: init.proficiency,
+            streak: init.streak,
+            correctCount: init.correctCount,
+            wrongCount: 1,
+            weight: wInit.weight,
+            spellStreak: wInit.spellStreak,
+            reviewStreak: wInit.reviewStreak,
+            lapses: init.lapses,
+            intervalMinutes: init.intervalMinutes,
+            lastReviewedAt: null,
+            nextReviewAt: null,
+          })
+          .onConflictDoUpdate({
+            target: wordProgress.wordId,
+            set: {
+              wrongCount: sql`${wordProgress.wrongCount} + 1`,
+              weight: sql`case when ${wordProgress.wrongCount} = 0 then 1.0 else least(3.0, ${wordProgress.weight} * 1.5) end`,
+              spellStreak: 0,
+              reviewStreak: 0,
+            },
+          });
+      }
     }
     const hearts = hit ? raid.hearts : raid.hearts - 1;
     const wavesResolved = raid.wavesResolved + 1;
-    const coinsEarned = raid.coinsEarned + (hit ? WAVE_COINS : 0);
+    const coinsEarned = raid.coinsEarned + (hit && !waveKnown ? WAVE_COINS : 0);
     let status: "active" | "won" | "lost" = "active";
     let settled: RaidResolveResult["settled"] = null;
     if (hearts <= 0) status = "lost";

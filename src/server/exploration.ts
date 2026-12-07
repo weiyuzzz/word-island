@@ -12,7 +12,7 @@ import {
   words,
   decks,
 } from "@/db/schema";
-import { and, asc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, ne, notInArray, sql } from "drizzle-orm";
 import { getItemDef, ITEMS } from "@/data/items";
 import { MONSTERS, NPCS, REGIONS, getRegion, type RegionDef } from "@/data/world";
 import { answerReward, levelFromXp } from "@/lib/game/economy";
@@ -141,12 +141,28 @@ function pickMode(region: RegionDef, word: WordLike, prefer: QuizMode[] = []): Q
 async function loadPool(region: RegionDef, userId: number, executor: DbExecutor = db): Promise<WordRow[]> {
   // 探索词池取当前账号的全部词库（含自定义词库），再按区域难度区间过滤。
   // 旧逻辑只匹配区域写死的 slug，自定义词库用户会取不到任何词。
+  // #152：已标熟悉（known，Issue #98）的词永久退出探索词池——与 study.ts
+  // createSession 同口径（无进度行 = 未标熟悉，照常入池）。
   const deckIds = (await executor.select({ id: decks.id }).from(decks).where(eq(decks.userId, userId))).map((d) => d.id);
   if (deckIds.length === 0) return [];
+  // 子查询排除法（不用 leftJoin，避免 .select() 返回形状从 WordRow[] 变成
+  // 连接行）：无进度行 = 未标熟悉，照常入池。
+  const knownIds = executor
+    .select({ id: wordProgress.wordId })
+    .from(wordProgress)
+    .where(and(eq(wordProgress.userId, userId), eq(wordProgress.known, true)));
   return executor
     .select()
     .from(words)
-    .where(and(eq(words.userId, userId), inArray(words.deckId, deckIds), gte(words.difficulty, region.difficulty[0]), lte(words.difficulty, region.difficulty[1])))
+    .where(
+      and(
+        eq(words.userId, userId),
+        inArray(words.deckId, deckIds),
+        gte(words.difficulty, region.difficulty[0]),
+        lte(words.difficulty, region.difficulty[1]),
+        notInArray(words.id, knownIds),
+      ),
+    )
     .orderBy(asc(words.id));
 }
 
@@ -476,14 +492,16 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
     if (!q) throw new Error("题目不存在");
     // #26：同 study.ts submitAnswer——单词与进度查询按当前用户过滤，防止伪造
         // 事件 payload 里混入他人 wordId 时读到 / 覆盖他人的 wordProgress 行。
-    // #154：与 study.ts submitAnswer 对齐——单词行与进度行都加行锁，同一词并发
-    // 作答（学习会话 + 探索远征重叠）时增量不丢失；锁顺序与 submitAnswer 一致
-    // （事件/远征行 → 单词行 → 进度行 → 玩家行），防死锁。
-    const [word] = await tx.select().from(words).where(and(eq(words.id, q.wordId), eq(words.userId, uid))).for("update");
+    const [word] = await tx.select().from(words).where(and(eq(words.id, q.wordId), eq(words.userId, uid)));
     if (!word) throw new Error("单词已被删除");
 
-    const [existing] = await tx.select().from(wordProgress).where(and(eq(wordProgress.wordId, q.wordId), eq(wordProgress.userId, uid))).for("update");
+    const [existing] = await tx.select().from(wordProgress).where(and(eq(wordProgress.wordId, q.wordId), eq(wordProgress.userId, uid)));
     const prev = toState(existing);
+    // #152：已标熟悉（known，Issue #98）的词同 study.ts submitAnswer 口径：
+    // 陈旧远征里残留的已知词作答只作纯展示——不更新 SRS、不发奖（含事件完成奖）、
+    // 不写 reviewLogs、不进错词池；远征记账（体力 / 事件解决 / 怪物伤害）照常，
+    // 不卡死。known 标志只由 setFamiliarity / 恢复复习改动。
+    const practiceOnly = existing?.known === true;
     const player = await lockPlayer(tx, uid);
 
     if (q.answered) {
@@ -499,39 +517,23 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
     const responseMs = Math.max(0, Math.min(10 * 60_000, Math.round(input.responseMs || 0)));
     const quality = gradeAnswer(correct, q.mode, responseMs, false);
     const now = new Date();
-    const srsNext = applyReview(prev, q.mode, quality, now);
+    const srsNext = practiceOnly ? prev : applyReview(prev, q.mode, quality, now);
     // 高频错词权重与攻克模型（Issue #60 MF-1）：探索作答与学习会话同样推进权重模型；
     // 错词池内的词（答错过，或本次答错）按攻克阶梯排期，取代基础 SRS 的间隔
-    const weightNext = applyWeightReview(toWeight(existing), q.mode, correct, now);
+    const weightNext = practiceOnly ? toWeight(existing) : applyWeightReview(toWeight(existing), q.mode, correct, now);
     const inWrongPool = prev.wrongCount > 0 || !correct;
-    const next: ProgressState = inWrongPool
-      ? { ...srsNext, intervalMinutes: weightNext.intervalMinutes, nextReviewAt: weightNext.nextReviewAt }
-      : srsNext;
+    const next: ProgressState = practiceOnly
+      ? prev
+      : inWrongPool
+        ? { ...srsNext, intervalMinutes: weightNext.intervalMinutes, nextReviewAt: weightNext.nextReviewAt }
+        : srsNext;
 
-    await tx
-      .insert(wordProgress)
-      .values({
-        userId: uid,
-        wordId: q.wordId,
-        status: next.status,
-        proficiency: next.proficiency,
-        streak: next.streak,
-        correctCount: next.correctCount,
-        wrongCount: next.wrongCount,
-        lapses: next.lapses,
-        intervalMinutes: next.intervalMinutes,
-        weight: weightNext.weight,
-        spellStreak: weightNext.spellStreak,
-        reviewStreak: weightNext.reviewStreak,
-        conquered: weightNext.conquered,
-        lastReviewedAt: now,
-        nextReviewAt: next.nextReviewAt,
-        firstLearnedAt: now,
-        masteredAt: next.status === "mastered" ? now : null,
-      })
-      .onConflictDoUpdate({
-        target: wordProgress.wordId,
-        set: {
+    if (!practiceOnly) {
+      await tx
+        .insert(wordProgress)
+        .values({
+          userId: uid,
+          wordId: q.wordId,
           status: next.status,
           proficiency: next.proficiency,
           streak: next.streak,
@@ -545,14 +547,34 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
           conquered: weightNext.conquered,
           lastReviewedAt: now,
           nextReviewAt: next.nextReviewAt,
-          firstLearnedAt: sql`coalesce(${wordProgress.firstLearnedAt}, ${now.toISOString()}::timestamptz)`,
-          masteredAt: next.status === "mastered" ? sql`coalesce(${wordProgress.masteredAt}, ${now.toISOString()}::timestamptz)` : null,
-        },
-      });
-    await tx.insert(reviewLogs).values({ userId: uid, wordId: q.wordId, sessionId: null, mode: q.mode, correct, quality, responseMs });
+          firstLearnedAt: now,
+          masteredAt: next.status === "mastered" ? now : null,
+        })
+        .onConflictDoUpdate({
+          target: wordProgress.wordId,
+          set: {
+            status: next.status,
+            proficiency: next.proficiency,
+            streak: next.streak,
+            correctCount: next.correctCount,
+            wrongCount: next.wrongCount,
+            lapses: next.lapses,
+            intervalMinutes: next.intervalMinutes,
+            weight: weightNext.weight,
+            spellStreak: weightNext.spellStreak,
+            reviewStreak: weightNext.reviewStreak,
+            conquered: weightNext.conquered,
+            lastReviewedAt: now,
+            nextReviewAt: next.nextReviewAt,
+            firstLearnedAt: sql`coalesce(${wordProgress.firstLearnedAt}, ${now.toISOString()}::timestamptz)`,
+            masteredAt: next.status === "mastered" ? sql`coalesce(${wordProgress.masteredAt}, ${now.toISOString()}::timestamptz)` : null,
+          },
+        });
+      await tx.insert(reviewLogs).values({ userId: uid, wordId: q.wordId, sessionId: null, mode: q.mode, correct, quality, responseMs });
+    }
 
     const isReview = prev.status !== "new";
-    const reward = answerReward({ quality, isNew: q.isNew, isReview, streakAfter: run.currentStreak + (correct ? 1 : 0) });
+    const reward = practiceOnly ? { coins: 0, xp: 0, streakBonus: 0 } : answerReward({ quality, isNew: q.isNew, isReview, streakAfter: run.currentStreak + (correct ? 1 : 0) });
     const effects = await getEffects(tx);
     const coinMultiplier = (effects.luck ? 1.15 : 1) * (effects.windBell ? 1.05 : 1);
     const coins = Math.round(reward.coins * coinMultiplier) + reward.streakBonus;
@@ -585,7 +607,8 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
     if (resolved) payload.questions.forEach((x) => (x.answered = true));
 
     const currentStreak = correct ? run.currentStreak + 1 : 0;
-    const eventReward = resolved ? { coins: Math.round(payload.coinsReward * coinMultiplier), xp: payload.xpReward, item: payload.itemReward } : null;
+    // #152：已知词作答不发事件完成奖（纯展示口径与本题奖励一致）
+    const eventReward = resolved && !practiceOnly ? { coins: Math.round(payload.coinsReward * coinMultiplier), xp: payload.xpReward, item: payload.itemReward } : null;
 
     const reportEntry: RunReportWord = {
       id: word.id,
@@ -628,26 +651,32 @@ export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
       })
       .where(eq(explorations.id, run.id));
 
+    // #152：已知词作答不计入玩家统计（同 study.ts practiceOnly 早返口径）；
+    // 本题奖励与事件完成奖已为 0，这里跳过 totalAnswered / totalCorrect 累计。
     const levelBefore = levelFromXp(player.xp).level;
-    await tx
-      .update(players)
-      .set({
-        coins: player.coins + coins + (eventReward?.coins ?? 0),
-        xp: player.xp + reward.xp + (eventReward?.xp ?? 0),
-        totalAnswered: player.totalAnswered + 1,
-        totalCorrect: player.totalCorrect + (correct ? 1 : 0),
-      })
-      .where(eq(players.id, player.id));
+    if (!practiceOnly) {
+      await tx
+        .update(players)
+        .set({
+          coins: player.coins + coins + (eventReward?.coins ?? 0),
+          xp: player.xp + reward.xp + (eventReward?.xp ?? 0),
+          totalAnswered: player.totalAnswered + 1,
+          totalCorrect: player.totalCorrect + (correct ? 1 : 0),
+        })
+        .where(eq(players.id, player.id));
+    }
 
-    // 任务进度
-    if (correct) {
+    // 任务进度（#152：已知词答对不计 correct / spelling / monsters / treasures
+    // 任务进度，也不为 NPC 解锁任务；run 级 monstersDefeated / chestsFound
+    // 计数仍递增，那是远征账本，不属奖励/任务口径）
+    if (correct && !practiceOnly) {
       await bumpQuest(tx, uid, "correct", 1);
       if (q.mode === "spelling") await bumpQuest(tx, uid, "spelling", 1);
     }
-    if (resolved && row.status === "pending" && payload.monster && monsterDead) await bumpQuest(tx, uid, "monsters", 1);
+    if (resolved && row.status === "pending" && payload.monster && monsterDead && !practiceOnly) await bumpQuest(tx, uid, "monsters", 1);
     const foundChest = resolved && row.status === "pending" && (row.kind === "treasure" || row.kind === "cave");
-    if (foundChest) await bumpQuest(tx, uid, "treasures", 1);
-    if (payload.npc) {
+    if (foundChest && !practiceOnly) await bumpQuest(tx, uid, "treasures", 1);
+    if (payload.npc && !practiceOnly) {
       await unlockQuestsForNpc(tx, uid, payload.npc.key, {
         correct: run.correct + (correct ? 1 : 0),
         spelling: 0,
