@@ -176,7 +176,8 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
     }
     const hit = answerIndex === wave.correctIndex;
     // #38：保卫战答错的词进入错词池（wrongCount+1），与学习会话共用同一错词池
-    // （wrongCount > 0 的词即进入错题复习与 countDue 统计）；
+    // （wrongCount > 0 的词即进入错题复习与 countDue 统计，但 #153 后攻克休整期
+    // 的词不计入 countDue、抽样也抽不到，到期后才重新计入）；
     // 只记入池，不改动 SRS 熟练度/间隔等其他字段。无进度行时新建一行。
     // #61 返工：入池同步维护权重（#60 模型错误侧，与 srs.applyWeightError 同口径）：
     // 首次出错 w=1.0，此后 w×1.5（上限 3.0），s、k 清零；

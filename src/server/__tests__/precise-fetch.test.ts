@@ -230,9 +230,13 @@ describe("Issue #105：精确取词模式", () => {
     expect(playerAfter.totalAnswered).toBe(playerBefore.totalAnswered + 1);
   });
 
-  it("countDue 不受精确模式影响（wrong 计数口径不变）", async () => {
+  it("countDue 不受精确模式影响（wrong 计数口径与抽样一致，Issue #153）", async () => {
     const totals = await countDue(null);
-    expect(totals.wrong).toBe(14); // A1..A13（13 个）+ 新词 weak105new；休整中的 A3 也计入 wrong 总数
+    // 14 个错词 − 休整中的 A3 − a01：a01 在前面两个用例各答对一次（weak 的 en2zh
+    // 使 k 3→4，weak_dictation 的听写使 s 2→3、k 4→5），触发攻克（k=5 且 s≥3，
+    // srs.ts applyWeightReview），conquered=true、21 天后复查，进入休整期，
+    // 故也不再计入 wrong 总数；抽样侧同样抽不到它，两边一致
+    expect(totals.wrong).toBe(12);
   });
 
   it("weak 会话存库 deckId 为 null（MF-3），deckName 仍为「全部词库」", async () => {
