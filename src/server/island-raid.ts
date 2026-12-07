@@ -152,12 +152,14 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
     // 保卫战持保卫战行等单词行锁 → 死锁（40P01）。waves 数组在开场后不再
     // 变化（本函数只改 hearts / wavesResolved / coinsEarned / status），
     // peek 到的 wordId 与加锁后重读的同一波次 wordId 一致；下面仍做一次
-    // 比对兜底（若备份恢复恰在两者之间改写了本场 waves）。
+    // 比对兜底（若备份恢复恰在两者之间改写了本场 waves）， mismatch 时抛
+    // 可重试错误而不是补锁——补锁会再次倒置锁顺序（见下）。
     const [peeked] = await tx.select().from(islandRaids).where(and(eq(islandRaids.id, raidId), eq(islandRaids.userId, uid)));
     if (!peeked) throw new Error("怪物潮记录不存在");
     const peekedWave = peeked.waves[waveIndex];
     if (!peekedWave) throw new Error("波次数据异常");
-    await tx.select({ id: words.id }).from(words).where(and(eq(words.id, peekedWave.wordId), eq(words.userId, uid))).for("update");
+    const [peekedWord] = await tx.select({ id: words.id }).from(words).where(and(eq(words.id, peekedWave.wordId), eq(words.userId, uid))).for("update");
+    if (!peekedWord) throw new Error("单词已被删除");
     const [raid] = await tx.select().from(islandRaids).where(and(eq(islandRaids.id, raidId), eq(islandRaids.userId, uid))).for("update");
     if (!raid) throw new Error("怪物潮记录不存在");
     if (raid.status !== "active") throw new Error("这场怪物潮已经结束了");
@@ -165,9 +167,12 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
     const wave = raid.waves[waveIndex];
     if (!wave) throw new Error("波次数据异常");
     // 极端兜底：peek 与加锁之间若备份恢复改写了本场 waves、当波次单词变了，
-    // 补锁新单词行（仍在进度行读之前），保证下面的进度写有单词行锁串行化。
+    // 不能再补锁新单词行——此时已持有保卫战行锁，再锁单词行会倒置锁顺序
+    // （单词行 → 保卫战行），与持新单词行锁的恢复事务构成死锁（40P01）。
+    // 改为抛可重试错误：客户端已按 toast 展示并让用户重试（raid-modal.tsx），
+    // 重试会重新 peek 最新 waves、先锁正确单词行再锁保卫战行。
     if (wave.wordId !== peekedWave.wordId) {
-      await tx.select({ id: words.id }).from(words).where(and(eq(words.id, wave.wordId), eq(words.userId, uid))).for("update");
+      throw new Error("波次数据已变化，请重试");
     }
     const hit = answerIndex === wave.correctIndex;
     // #38：保卫战答错的词进入错词池（wrongCount+1），与学习会话共用同一错词池

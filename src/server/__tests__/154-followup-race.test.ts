@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
-import { players, studySessions, wordProgress, words } from "@/db/schema";
+import { islandRaids, players, studySessions, wordProgress, words } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { exportProgress, importProgress } from "../backup";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
@@ -23,6 +23,9 @@ import type { ProgressBackup, QuestionRecord } from "@/lib/types";
  *   现玩家写移到事务末尾（T6 锁定该顺序）。
  * - 复审必修 2：resolveRaidWave 曾是不锁单词行的 wordProgress 写者；
  *   现按 单词行 → 保卫战行 → 进度行 → 玩家行 加锁（T5 锁定该锁存在）。
+ * - 第二轮复审 MF-1：peek 与加锁之间波次单词被改写时，兜底分支曾在已持
+ *   保卫战行锁的情况下补锁新单词行，倒置锁顺序构成三事务死锁；现抛可重
+ *   试错误、不再补锁（T7 锁定该行为）。
  */
 async function resetDb() {
   await ensureSeeded();
@@ -325,11 +328,14 @@ describe("#154 后续：setFamiliarity / 备份恢复的残留竞态", () => {
           throw e;
         },
       );
-      // 轮询：等恢复持有单词表的 RowShareLock（只在第 4 步出现：FOR UPDATE
-      // 取行锁时在表级加 RowShareLock；第 3 步无新词时只有普通 SELECT，表级
-      // 只是 AccessShareLock）。注意：不要查 pg_locks 的 tuple 锁——已授权的
-      // FOR UPDATE 元组锁不进锁管理器，pg_locks 里查不到（实测验证）。恢复
-      // 持表锁且仍未完成 ⇒ 已越过第 4 步、正阻塞在末尾的玩家写上。
+      // 轮询：等恢复持有单词表的 RowShareLock（第 4 步的 FOR UPDATE 取行锁
+      // 时在表级加 RowShareLock；注意第 4 步 upsert 的 FK 检查与第 6 步
+      // reviewLogs 的 FK 检查也会在 words 表上加 RowShareLock，所以表锁
+      // 本身不是第 4 步独有的——真正锁定阻塞点的是下面 Lock-wait +
+      // done === false 的组合：恢复已越过第 4 步、正阻塞在末尾的玩家写上。
+      // 第 3 步无新词时只有普通 SELECT，表级只是 AccessShareLock）。注意：
+      // 不要查 pg_locks 的 tuple 锁——已授权的 FOR UPDATE 元组锁不进锁管理
+      // 器，pg_locks 里查不到（实测验证）。
       let wordsLocked = false;
       for (let i = 0; i < 50; i++) {
         const { rows } = await db.execute(
@@ -357,4 +363,59 @@ describe("#154 后续：setFamiliarity / 备份恢复的残留竞态", () => {
       client.release();
     }
   }, 30000);
+
+  it("T7：保卫战波次单词在 peek 与加锁之间被改写——resolveRaidWave 应抛可重试错误而非补锁", async () => {
+    // MF-1 回归测试（第二轮复审）：兜底分支曾在已持保卫战行锁的情况下补锁
+    // 新单词行，倒置锁顺序（单词行 → 保卫战行 → 单词行），与持新单词行锁
+    // 的恢复事务构成三事务死锁。现改为抛错重试，不再补锁。
+    // 确定性窗口（仿 T5）：外部持有旧单词行 FOR UPDATE，resolveRaidWave
+    // 在 peek 之后、取单词行锁处阻塞；此时直接改写本场 waves（模拟恢复
+    // 第 8 步的改写），再放行——锁后重读必然看到新单词，触发 mismatch。
+    const raid = await ensureTodayRaid(testerId);
+    expect(raid).not.toBeNull();
+    const detail = await getRaidDetail(raid!.id);
+    expect(detail.status).toBe("active");
+    const wave = detail.waves[0];
+    expect(wave).toBeDefined();
+    const oldWordId = wave!.wordId;
+    const wrongIndex = (wave!.correctIndex + 1) % wave!.options.length;
+    const newWord = await freshWord();
+    expect(newWord.id).not.toBe(oldWordId);
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM words WHERE id = $1 FOR UPDATE", [oldWordId]);
+      let done = false;
+      let caught: unknown = null;
+      const raidP = resolveRaidWave(raid!.id, 0, wrongIndex).then(
+        (s) => {
+          done = true;
+          return s;
+        },
+        (e) => {
+          done = true;
+          caught = e;
+          throw e;
+        },
+      );
+      raidP.catch(() => {});
+      await sleep(1500);
+      expect(done).toBe(false);
+      // 模拟恢复第 8 步：把本场第 0 波次的单词换成新词并提交。
+      const rewritten = detail.waves.map((w, i) => (i === 0 ? { ...w, wordId: newWord.id } : w));
+      await db.update(islandRaids).set({ waves: rewritten }).where(eq(islandRaids.id, raid!.id));
+      await client.query("COMMIT");
+      await expect(raidP).rejects.toThrow("波次数据已变化，请重试");
+      expect(caught).toBeInstanceOf(Error);
+      // 事务整体回滚：旧词与新词都无进度行写入，本场仍 active、未结算。
+      expect(await progressOf(oldWordId)).toBeNull();
+      expect(await progressOf(newWord.id)).toBeNull();
+      const after = await getRaidDetail(raid!.id);
+      expect(after.status).toBe("active");
+      expect(after.wavesResolved).toBe(0);
+    } finally {
+      client.release();
+    }
+  }, 20000);
 });
