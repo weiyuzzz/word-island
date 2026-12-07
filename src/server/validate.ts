@@ -90,6 +90,19 @@ export const schemas = {
     deckId: z.number().int().positive().nullable(),
     text: z.string().min(1).max(200000),
   }),
+  /** Anki .apkg 导入预览（Issue #140）：base64 文件内容（5MB 文件约 6.7M 字符，留余量）+ 可选的用户确认映射 */
+  parseApkg: z.object({
+    deckId: z.number().int().positive().nullable(),
+    dataBase64: z.string().min(1).max(10000000),
+    mapping: z
+      .object({
+        wordField: z.string().trim().min(1).max(64),
+        meaningField: z.string().trim().min(1).max(64),
+        exampleField: z.string().trim().max(64).nullable(),
+      })
+      .optional()
+      .nullable(),
+  }),
   /** AI 例句生成（Issue #137）：一次请求最多 20 词（一个 AI 调用），客户端按 chunk 顺序调 */
   generateExamples: z.object({
     items: z
@@ -326,6 +339,18 @@ function isKnownError(e: unknown): boolean {
     msg.includes("注册过于频繁") ||
     msg.includes("单词已存在") ||
     msg.includes("未找到") ||
+    // #140：Anki .apkg 导入/导出的业务错误原样透传，否则用户分不清文件损坏 / 超限 / 映射问题
+    msg.includes("不是有效的 .apkg") ||
+    msg.includes("文件过大") ||
+    msg.includes("zip 条目过大") ||
+    msg.includes("zip 解压后体积过大") ||
+    msg.includes("文件内容") ||
+    msg.includes("映射字段") ||
+    msg.includes("无法确定字段映射") ||
+    msg.includes("词库是空的") ||
+    msg.includes("这个词包里没有笔记") ||
+    msg.includes("新版 Anki") ||
+    msg.includes("暂不支持") ||
     // #105：薄弱词精确复习 0 个可复习时的友好错误，原样透传给用户
     msg.includes("攻克休整期") ||
     msg.includes("还没有薄弱词") ||

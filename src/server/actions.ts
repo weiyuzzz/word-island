@@ -1,7 +1,7 @@
 "use server";
 
 import { cookies, headers } from "next/headers";
-import type { ActionResult } from "@/lib/types";
+import type { ActionResult, ApkgFieldMapping } from "@/lib/types";
 import type { ImportFormat, WordInput } from "@/lib/vocab/parse";
 import { claimLoginReward, getStats, updateDailyGoal } from "./dashboard";
 import { buildShareCardData } from "@/lib/share-card";
@@ -9,7 +9,7 @@ import { buildAt, buyTheme, claimIsleReward, lighthouseCheckIn, moveBuilding, pl
 import { getRaidDetail, resolveRaidWave } from "./island-raid";
 import { createSession, finishSession, restoreKnownWord, selfAssess, setFamiliarity, submitAnswer } from "./study";
 import { claimTask } from "./tasks";
-import { addWord, createDeck, deleteDeck, deleteWord, exportDeck, findCrossDeckDuplicates, getWords, importWords, listDecks, matchPastedWords, restoreBuiltinDeck, shareDeck, updateWord } from "./vocab";
+import { addWord, createDeck, deleteDeck, deleteWord, exportDeck, exportDeckApkg, findCrossDeckDuplicates, getWords, importWords, listDecks, matchApkgWords, matchPastedWords, restoreBuiltinDeck, shareDeck, updateWord } from "./vocab";
 import {
   addInboxWords,
   addToInbox,
@@ -261,6 +261,13 @@ export async function matchPastedWordsAction(input: { deckId: number | null; tex
   return run(() => matchPastedWords(parsed.data.deckId, parsed.data.text));
 }
 
+/** Anki .apkg 导入预览（Issue #140）：只做解析与匹配，不写库；映射不明确时返回 needsMapping */
+export async function parseApkgAction(input: { deckId: number | null; dataBase64: string; mapping?: ApkgFieldMapping | null }) {
+  const parsed = schemas.parseApkg.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => matchApkgWords(parsed.data.deckId, parsed.data.dataBase64, parsed.data.mapping ?? null));
+}
+
 /**
  * AI 例句生成（Issue #137）：一次请求最多 20 词（一个 AI 调用）。
  * 缓存命中不计配额；超限额时剩余词在 failed 里带配额提示，不抛错；
@@ -283,6 +290,13 @@ export async function exportDeckAction(deckId: number, format: ImportFormat) {
   const parsed = schemas.exportDeck.safeParse({ deckId, format });
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
   return run(() => exportDeck(parsed.data.deckId, parsed.data.format));
+}
+
+/** 导出词库为 Anki .apkg（Issue #140）：返回 base64，客户端解码后下载 */
+export async function exportDeckApkgAction(deckId: number) {
+  const parsed = schemas.shareDeck.safeParse({ deckId });
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(() => exportDeckApkg(parsed.data.deckId));
 }
 
 // ---------- 采集箱 / 应用令牌（Issue #115） ----------

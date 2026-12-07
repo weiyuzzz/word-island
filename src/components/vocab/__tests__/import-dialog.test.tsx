@@ -3,17 +3,19 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "../../ui";
 import { ImportDialog } from "../import-dialog";
-import { matchPastedWordsAction, importWordsAction } from "@/server/actions";
+import { matchPastedWordsAction, importWordsAction, parseApkgAction } from "@/server/actions";
 
 // 只 mock 服务端 action 模块：组件其余依赖（ui、解析、工具函数）走真实实现。
 vi.mock("@/server/actions", () => ({
   checkCrossDeckDuplicatesAction: vi.fn(),
   importWordsAction: vi.fn(),
   matchPastedWordsAction: vi.fn(),
+  parseApkgAction: vi.fn(),
 }));
 
 const mockedMatch = vi.mocked(matchPastedWordsAction);
 const mockedImport = vi.mocked(importWordsAction);
+const mockedParseApkg = vi.mocked(parseApkgAction);
 
 /** 粘贴 textarea 的 placeholder（Issue #107 要求不动，测试顺带锁定它）。 */
 const PASTE_PLACEHOLDER =
@@ -326,5 +328,120 @@ describe("ImportDialog 释义按词性分行、去掉音标（Issue #112）", ()
     expect(screen.getByText(/已在词库跳过 1/)).not.toBeNull();
     expect(screen.getByText(/已在其他词库跳过 1/)).not.toBeNull();
     expect(screen.getByText(/我的词库/)).not.toBeNull();
+  });
+});
+
+describe("ImportDialog Anki .apkg 导入（Issue #140）", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /** 填新词库名 + 选一个 .apkg 文件，触发 onApkgFile 流程 */
+  async function selectApkgFile() {
+    renderDialog();
+    fireEvent.change(screen.getByPlaceholderText("新词库名称，如：我的生词本"), { target: { value: "测试词库" } });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["fake-apkg-bytes"], "deck.apkg", { type: "application/octet-stream" });
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+  }
+
+  const mappingResponse = {
+    needsMapping: true,
+    fields: ["Field1", "Field2", "Field3"],
+    fieldSamples: { Field1: ["quixotic"], Field2: ["异想天开的"], Field3: [""] },
+    suggestedMapping: { wordField: "Field1", meaningField: "Field2", exampleField: "Field3" },
+    result: null,
+  };
+
+  const reviewResponse = {
+    needsMapping: false,
+    fields: ["Field1", "Field2", "Field3"],
+    fieldSamples: {},
+    suggestedMapping: { wordField: "Field1", meaningField: "Field2", exampleField: "Field3" },
+    result: {
+      matched: [
+        { word: "quixotic", phonetic: "", pos: "", meaning: "异想天开的", example: "", translation: "", difficulty: 2, source: "apkg" },
+      ],
+      unmatched: [],
+      duplicates: [],
+      crossDeckDuplicates: [],
+      errors: [],
+      truncated: 0,
+      duplicatesInBatch: 0,
+      validCount: 1,
+    },
+  };
+
+  it("字段名不明确时进映射确认页：显示字段样本与三个下拉框，预填建议映射", async () => {
+    mockedParseApkg.mockResolvedValue({ ok: true, data: mappingResponse } as never);
+    await selectApkgFile();
+    expect(await screen.findByText(/这个词包的字段名没法直接对应/)).not.toBeNull();
+    expect(screen.getByText("quixotic")).not.toBeNull();
+    const selects = document.querySelectorAll("select");
+    expect(selects).toHaveLength(3);
+    expect((selects[0] as HTMLSelectElement).value).toBe("Field1");
+    expect((selects[1] as HTMLSelectElement).value).toBe("Field2");
+    expect((selects[2] as HTMLSelectElement).value).toBe("Field3");
+  });
+
+  it("映射确认后进复核页：已匹配行显示 Anki 来源，且确认时把映射传给服务端", async () => {
+    mockedParseApkg
+      .mockResolvedValueOnce({ ok: true, data: mappingResponse } as never)
+      .mockResolvedValueOnce({ ok: true, data: reviewResponse } as never);
+    await selectApkgFile();
+    await screen.findByText(/这个词包的字段名没法直接对应/);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /确认并预览/ }));
+    });
+    expect(await screen.findByText("quixotic")).not.toBeNull();
+    expect(screen.getByText("Anki")).not.toBeNull();
+    expect(mockedParseApkg.mock.calls[1]![0]).toEqual({
+      deckId: null,
+      dataBase64: expect.any(String),
+      mapping: { wordField: "Field1", meaningField: "Field2", exampleField: "Field3" },
+    });
+  });
+
+  it("映射明确的 .apkg 直接进复核页，不经过确认页", async () => {
+    mockedParseApkg.mockResolvedValue({ ok: true, data: reviewResponse } as never);
+    await selectApkgFile();
+    expect(await screen.findByText("quixotic")).not.toBeNull();
+    expect(screen.queryByText(/这个词包的字段名没法直接对应/)).toBeNull();
+  });
+
+  it("解析失败时 toast 显示服务端给的具体原因，不是通用文案", async () => {
+    mockedParseApkg.mockResolvedValue({ ok: false, error: "不是有效的 .apkg 文件（无法解压）" } as never);
+    await selectApkgFile();
+    expect(await screen.findByText("不是有效的 .apkg 文件（无法解压）")).not.toBeNull();
+    expect(screen.queryByText("操作失败，请稍后重试")).toBeNull();
+  });
+
+  it("全是重复词也进复核页，显示已在词库跳过清单", async () => {
+    const dupResponse = {
+      ...reviewResponse,
+      result: { ...reviewResponse.result, matched: [], duplicates: ["apple", "resilient"] },
+    };
+    mockedParseApkg.mockResolvedValue({ ok: true, data: dupResponse } as never);
+    await selectApkgFile();
+    expect(await screen.findByText(/已在词库跳过 2/)).not.toBeNull();
+    expect(screen.queryByText("没有可导入的有效单词")).toBeNull();
+  });
+
+  it("例句与词选同一字段时确认按钮禁用并提示", async () => {
+    mockedParseApkg.mockResolvedValue({ ok: true, data: mappingResponse } as never);
+    await selectApkgFile();
+    await screen.findByText(/这个词包的字段名没法直接对应/);
+    const selects = document.querySelectorAll("select");
+    await act(async () => {
+      fireEvent.change(selects[2]!, { target: { value: "Field1" } });
+    });
+    expect(screen.getByText("例句不能与词或释义选同一个字段。")).not.toBeNull();
+    expect((screen.getByRole("button", { name: /确认并预览/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

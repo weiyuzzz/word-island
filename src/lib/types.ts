@@ -388,10 +388,17 @@ export interface CrossDeckDuplicate {
   deckName: string;
 }
 
+/** Anki .apkg 字段映射（Issue #140）：词包字段名 → 词 / 释义 / 例句；例句字段可选 */
+export interface ApkgFieldMapping {
+  wordField: string;
+  meaningField: string;
+  exampleField: string | null;
+}
+
 /** 批量粘贴自动匹配（Issue #97）：一条已匹配的词，字段已由匹配链填好 */
 export interface MatchedWord extends WordInput {
-  /** 命中来源：builtin 内置词表 / ecdict ECDICT 词典表（Issue #112：用户词库的词改走去重，不再进已匹配） */
-  source: "builtin" | "ecdict";
+  /** 命中来源：builtin 内置词表 / ecdict ECDICT 词典表（Issue #112：用户词库的词改走去重，不再进已匹配）/ apkg Anki 词包（Issue #140） */
+  source: "builtin" | "ecdict" | "apkg";
 }
 
 /** 批量粘贴自动匹配（Issue #97）：点「下一步」后的预览结果 */
@@ -406,6 +413,8 @@ export interface PasteMatchResult {
   crossDeckDuplicates: CrossDeckDuplicate[];
   /** 格式非法的行 */
   errors: { line: number; reason: string }[];
+  /** 提示（非错误）：如跳过非主模型的笔记数，复核页单独展示 */
+  notices?: string[];
   /** 超过 500 上限被截掉的有效单词数 */
   truncated: number;
   /** 批量内重复的个数 */
