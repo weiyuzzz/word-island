@@ -72,6 +72,9 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
   // 词卡释义按词性分行（#118）：复用 #112 的共享解析 parseMeaning，
   // ECDICT 释义含字面 `\n`，直接渲染会原样显示。
   const meaningLines = wordPopover?.data ? parseMeaning(wordPopover.data.meaning) : [];
+  // Issue #168 D-8：多行分支首行用 data.pos 兜底——先取到局部变量里，
+  // map 回调里 TS 无法收窄 wordPopover.data（闭包内可能为 null）
+  const popoverPos = wordPopover?.data?.pos ?? null;
 
   const setCurrent = useCallback((i: number) => {
     if (i > currentRef.current) {
@@ -569,12 +572,18 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
                     </>
                   ) : (
                     <>
-                      {meaningLines.map((line, i) => (
-                        <div key={i}>
-                          {line.pos && <span className="mr-1 text-xs italic text-slate-400">{line.pos}</span>}
-                          {line.meaning}
-                        </div>
-                      ))}
+                      {meaningLines.map((line, i) => {
+                        // Issue #168 D-8：多行分支首行也用 data.pos 兜底——多行释义且各段
+                        // 均无词性时（如手填“公司\n朋友”，data.pos="n."），首行显示词性，
+                        // 与单行分支一致；其余行无词性时不重复兜底
+                        const pos = line.pos ?? (i === 0 ? popoverPos : null);
+                        return (
+                          <div key={i}>
+                            {pos && <span className="mr-1 text-xs italic text-slate-400">{pos}</span>}
+                            {line.meaning}
+                          </div>
+                        );
+                      })}
                       {wordPopover.data.meaningLang === "en" && <span className="ml-1 text-[10px] text-slate-400">英英</span>}
                     </>
                   )}
