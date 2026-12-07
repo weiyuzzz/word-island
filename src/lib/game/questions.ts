@@ -121,8 +121,12 @@ export function buildChallenge(
       const antonyms = rel?.antonyms ?? [];
       const target = pickRandom(antonyms, 1, rng)[0];
       if (!target) return { ...base, mode: "spelling", prompt: blank?.blanked ?? null, correct: word.word };
-      // 排除集 = 本词全部反义词 + 本词本身，按 normalizeWord 比较（#62 要求）。
-      const excluded = new Set([...antonyms, word.word].map((s) => normalizeWord(s)));
+      // 排除集 = 本词全部反义词 + 全部同义词 + 本词本身，按 normalizeWord 比较。
+      // 只排除反义词不够：本词的同义词可能是他词的反义词（如 enhance 的同义词
+      // improve 是 deteriorate 的反义词），会被抽为干扰项（#151，#7 的镜像缺陷）。
+      const excluded = new Set(
+        [...antonyms, ...(rel?.synonyms ?? []), word.word].map((s) => normalizeWord(s)),
+      );
       const poolAntonyms = others.flatMap((o) => relationsFor(o.word)?.antonyms ?? []);
       const distractors = uniqueDistractors(poolAntonyms, 3, (s) => excluded.has(normalizeWord(s)), rng);
       if (distractors.length < 3) return { ...base, mode: "spelling", prompt: blank?.blanked ?? null, correct: word.word };

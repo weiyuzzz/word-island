@@ -123,6 +123,47 @@ describe("探索题型构建器", () => {
     }
   });
 
+  // #151：反义词题干扰项不得含本词的同义词（#7 的镜像缺陷）
+  // enhance 的同义词 improve 正是 deteriorate 的反义词，旧代码会把它抽为干扰项；
+  // maintain 的同义词 keep 也是 abandon / eliminate 的反义词。
+  // 小词池 + 多种子：每种子 improve/keep 被抽中的概率 3/4、3/5，20 种子下旧代码必现。
+  it("#151 反义词题干扰项不含本词同义词", () => {
+    const collisionPools: Array<{ target: string; synonyms: string[] }> = [
+      {
+        target: "enhance",
+        synonyms: ["improve", "boost", "strengthen"],
+      },
+      {
+        target: "maintain",
+        synonyms: ["keep", "preserve", "sustain"],
+      },
+    ];
+    const extra = [
+      mkWord(31, "deteriorate"),
+      mkWord(32, "abandon"),
+      mkWord(33, "eliminate"),
+      mkWord(34, "allocate"),
+      mkWord(35, "compile"),
+    ];
+    for (const { target, synonyms } of collisionPools) {
+      const targetWord = mkWord(30, target);
+      const pool = [targetWord, ...extra];
+      const synNorm = synonyms.map(normalizeWord);
+      expect(relationsFor(target)?.synonyms.map(normalizeWord).sort()).toEqual([...synNorm].sort());
+      for (let seed = 0; seed < 20; seed++) {
+        const q = buildChallenge("antonym", targetWord, pool, "review", seededRng(seed));
+        expect(q.mode).toBe("antonym");
+        expect(q.options).toHaveLength(4);
+        expect(relationsFor(target)!.antonyms!.map(normalizeWord)).toContain(normalizeWord(q.correct));
+        for (const opt of q.options) {
+          if (normalizeWord(opt) !== normalizeWord(q.correct)) {
+            expect(synNorm).not.toContain(normalizeWord(opt));
+          }
+        }
+      }
+    }
+  });
+
   // #62：反义词题干扰项不得含本词的另一反义词
   // （crucial 目标 minor 时，trivial 同样是 crucial 的正确反义词。）
   it("#62 反义词题干扰项不含本词的另一反义词", () => {
@@ -141,7 +182,8 @@ describe("探索题型构建器", () => {
     }
   });
 
-  // #62 验收：关系表 98 词条全表遍历，同义词/反义词题均无多正确答案
+  // #7/#62/#151 验收：关系表 98 词条全表遍历，同义词/反义词题均无多正确答案，
+  // 且反义词题干扰项不含本词同义词
   it("#7/#62 全表遍历：98 词条的同义词与反义词题均无多正确答案", () => {
     const allWords = Object.keys(WORD_RELATIONS).map((w, i) => mkWord(i + 1, w));
     for (const [w, rel] of Object.entries(WORD_RELATIONS)) {
@@ -165,6 +207,8 @@ describe("探索题型构建器", () => {
         for (const opt of ant.options) {
           if (normalizeWord(opt) !== normalizeWord(ant.correct)) {
             expect(antonyms).not.toContain(normalizeWord(opt));
+            // #151：反义词题干扰项也不得含本词同义词（全表 19 组碰撞三元组）
+            expect(synonyms).not.toContain(normalizeWord(opt));
           }
         }
       }
