@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { createUserAccount, registerAndLogin } from "../auth";
@@ -52,6 +52,14 @@ describe("注册限流（#162，真实数据库）", () => {
 
   beforeEach(() => {
     resetRateLimitsForTest();
+    // 本文件 mock 的 headers 返回 x-forwarded-for：只有代理模式
+    // （TRUST_PROXY=true）下该头才会被信任、走 IP 限流分支。
+    // 直连模式下 registerAction 忽略该头，见 ip-trust-env-162-163.test.ts。
+    vi.stubEnv("TRUST_PROXY", "true");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   afterAll(async () => {
