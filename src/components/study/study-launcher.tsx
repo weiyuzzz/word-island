@@ -16,7 +16,7 @@ interface Props {
   decks: DeckSummary[];
   initialDeckId: number | null;
   initialKind: SessionKind;
-  totals: { due: number; fresh: number; wrong: number };
+  totals: { due: number; fresh: number; wrong: number; weakEligible: number };
 }
 
 /** 第一步「学什么」：学习范围 */
@@ -106,6 +106,8 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
   const due = currentDeck ? currentDeck.due : totals.due;
   const fresh = currentDeck ? currentDeck.total - currentDeck.learned : totals.fresh;
   const wrongCount = currentDeck ? currentDeck.wrong : totals.wrong;
+  // 薄弱词是全词库 Top 12（服务端建 weak 会话时忽略 deckId），计数始终取全库 totals
+  const weakEligible = totals.weakEligible;
   const totalWords = decks.reduce((n, d) => n + d.total, 0);
 
   const start = () => {
@@ -170,7 +172,7 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
           <div className="grid grid-cols-1 gap-2">
             {SCOPES.map((s) => {
               const active = scope === s.key;
-              const disabled = (s.key === "review" && due === 0) || (s.key === "new" && fresh === 0) || (s.key === "wrong" && wrongCount === 0);
+              const disabled = (s.key === "review" && due === 0) || (s.key === "new" && fresh === 0) || (s.key === "wrong" && wrongCount === 0) || (s.key === "weak" && weakEligible === 0);
               return (
                 <button key={s.key} type="button" disabled={disabled} onClick={() => setScope(s.key)} className={cn("rounded-2xl border-2 p-4 text-left transition disabled:opacity-50", active ? (s.key === "wrong" ? "border-coral-400 bg-coral-50" : "border-ocean-500 bg-ocean-50") : "border-slate-200 bg-white hover:border-ocean-200")}>
                   <div className="flex items-center justify-between">
@@ -186,7 +188,7 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
                       ) : s.key === "new" ? (
                         <Pill tone={active ? "ocean" : "slate"}>{fresh}</Pill>
                       ) : s.key === "weak" ? (
-                        <Pill tone={active ? "ocean" : "slate"}>Top 12 · 计入统计</Pill>
+                        <Pill tone={active ? "ocean" : "slate"}>{weakEligible} 个 · 计入统计</Pill>
                       ) : (
                         <Pill tone="coral">{wrongCount} 错题 · 不计统计</Pill>
                       )}
@@ -231,60 +233,73 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
         </section>
       </div>
 
-      <section>
-        <div className="mb-2 text-sm font-semibold text-slate-600">选择词库</div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setDeckId(null)} className={cn("rounded-2xl border px-3.5 py-2 text-sm font-medium transition", deckId === null ? "border-ocean-500 bg-ocean-500 text-white" : "border-slate-200 bg-white hover:border-ocean-300")}>
-            全部词库
-          </button>
-          {decks
-            .filter((d) => d.total > 0)
-            .map((d) => {
-              const active = deckId === d.id;
-              return (
-                <button key={d.id} type="button" onClick={() => setDeckId(d.id)} className={cn("inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-sm font-medium transition", active ? "border-ocean-500 bg-ocean-500 text-white" : "border-slate-200 bg-white hover:border-ocean-300")}>
-                  {d.name}
-                  <span className={cn("text-xs", active ? "text-white/80" : "text-slate-400")}>
-                    {d.learned}/{d.total}
-                  </span>
-                  {d.due > 0 && <span className={cn("rounded-full px-1.5 text-[10px] font-bold", active ? "bg-white/20" : "bg-coral-100 text-coral-600")}>{d.due}</span>}
-                </button>
-              );
-            })}
-        </div>
-      </section>
+      {/* Issue #170：薄弱词复习固定为全词库 Top 12，服务端忽略 deckId/size——
+          选 weak 时不展示词库选择，避免承诺一个不会生效的选择 */}
+      {scope !== "weak" && (
+        <section>
+          <div className="mb-2 text-sm font-semibold text-slate-600">选择词库</div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setDeckId(null)} className={cn("rounded-2xl border px-3.5 py-2 text-sm font-medium transition", deckId === null ? "border-ocean-500 bg-ocean-500 text-white" : "border-slate-200 bg-white hover:border-ocean-300")}>
+              全部词库
+            </button>
+            {decks
+              .filter((d) => d.total > 0)
+              .map((d) => {
+                const active = deckId === d.id;
+                return (
+                  <button key={d.id} type="button" onClick={() => setDeckId(d.id)} className={cn("inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-sm font-medium transition", active ? "border-ocean-500 bg-ocean-500 text-white" : "border-slate-200 bg-white hover:border-ocean-300")}>
+                    {d.name}
+                    <span className={cn("text-xs", active ? "text-white/80" : "text-slate-400")}>
+                      {d.learned}/{d.total}
+                    </span>
+                    {d.due > 0 && <span className={cn("rounded-full px-1.5 text-[10px] font-bold", active ? "bg-white/20" : "bg-coral-100 text-coral-600")}>{d.due}</span>}
+                  </button>
+                );
+              })}
+          </div>
+        </section>
+      )}
 
       <section className="flex flex-wrap items-center gap-4">
-        <div>
-          <div className="mb-2 text-sm font-semibold text-slate-600">每组题数</div>
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl bg-white p-1 shadow-soft">
-            {SESSION_SIZES.map((s) => (
-              <button key={s} type="button" onClick={() => { setSize(s); setCustomSize(""); }} className={cn("h-9 rounded-xl px-4 text-sm font-medium transition", size === s ? "bg-ocean-500 text-white" : "text-slate-500 hover:bg-slate-100")}>
-                {s}
-              </button>
-            ))}
-            <input
-              value={customSize}
-              onChange={(e) => {
-                const v = e.target.value.replace(/\D/g, "").slice(0, 3);
-                setCustomSize(v);
-                const n = Number(v);
-                if (n >= 5 && n <= 200) setSize(n);
-              }}
-              placeholder="自定义"
-              inputMode="numeric"
-              className={cn(
-                "h-9 w-20 rounded-xl border px-2 text-center text-sm font-medium outline-none transition",
-                customSize && size === Number(customSize) ? "border-ocean-500 bg-ocean-50 text-ocean-600" : "border-slate-200",
-              )}
-            />
+        {scope === "weak" ? (
+          <p className="inline-flex items-center rounded-2xl bg-ocean-50 px-3 py-2 text-xs text-ocean-600">
+            薄弱词复习：全词库 Top 12，本次 {weakEligible} 个，不按词库 / 题数选择
+          </p>
+        ) : (
+          <div>
+            <div className="mb-2 text-sm font-semibold text-slate-600">每组题数</div>
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl bg-white p-1 shadow-soft">
+              {SESSION_SIZES.map((s) => (
+                <button key={s} type="button" onClick={() => { setSize(s); setCustomSize(""); }} className={cn("h-9 rounded-xl px-4 text-sm font-medium transition", size === s ? "bg-ocean-500 text-white" : "text-slate-500 hover:bg-slate-100")}>
+                  {s}
+                </button>
+              ))}
+              <input
+                value={customSize}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/\D/g, "").slice(0, 3);
+                  setCustomSize(v);
+                  const n = Number(v);
+                  if (n >= 5 && n <= 200) setSize(n);
+                }}
+                placeholder="自定义"
+                inputMode="numeric"
+                className={cn(
+                  "h-9 w-20 rounded-xl border px-2 text-center text-sm font-medium outline-none transition",
+                  customSize && size === Number(customSize) ? "border-ocean-500 bg-ocean-50 text-ocean-600" : "border-slate-200",
+                )}
+              />
+            </div>
+            {customSize && (Number(customSize) < 5 || Number(customSize) > 200) && (
+              <p className="mt-1.5 text-xs text-coral-500">自定义题数需在 5-200 之间</p>
+            )}
           </div>
-          {customSize && (Number(customSize) < 5 || Number(customSize) > 200) && (
-            <p className="mt-1.5 text-xs text-coral-500">自定义题数需在 5-200 之间</p>
-          )}
-        </div>
+        )}
         <div className="ml-auto">
-          <Button size="lg" icon={<Play className="h-5 w-5" />} loading={pending} onClick={start} className="w-full sm:w-auto">
+          {/* Issue #170：weak 选中的深链（?kind=weak）可能让 0 薄弱词时仍落在 weak
+              上——开始按钮同样禁用，不再只靠服务端友好报错 toast；总数只在加载时
+              取一次，跨标签页漂移仍以服务端 toast 兜底 */}
+          <Button size="lg" icon={<Play className="h-5 w-5" />} loading={pending} disabled={scope === "weak" && weakEligible === 0} onClick={start} className="w-full sm:w-auto">
             开始学习
           </Button>
         </div>
