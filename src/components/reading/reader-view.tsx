@@ -66,6 +66,9 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
   const [syncFailed, setSyncFailed] = useState(false);
   const finishedRef = useRef(initial.deliveryStatus === "finished");
   const [busy, setBusy] = useState(false);
+  // 是否真正滚到底附近（Issue #214）：末段由 Observer 判定（段落进入视口上 45% 即算当前），
+  // 100% 会提前出现；按钮必须等末行真正滚到悬浮条上方才可用，见下方的滚动监听。
+  const [nearBottom, setNearBottom] = useState(false);
 
   const paragraphs = article.paragraphs;
   const tokens = useMemo(() => paragraphs.map((p) => tokenizeParagraph(p)), [paragraphs]);
@@ -117,6 +120,28 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
       tickRef.current = null;
     };
   }, [setCurrent, paragraphs.length]);
+
+  // 真正滚到底附近才算读完（Issue #214 主修复）：末段由 Observer 提前判定（段落进入视口
+  // 上 45% 即算当前），100% 与按钮若只看段落会在末行还盖在悬浮条下时就提前可用，用户
+  // 会在那里停住滚轮。改为再要求距文档底足够近，才放行读完领奖/下一章按钮。
+  // 阈值推导（距文档底 d px 时，末行底边距视口底 = 留空+main内边距−d；该距离须小于
+  // 悬浮条区，末行才露出）：桌面 (144+40)−82=102，手机 (192+112)−130=174；取 64px，
+  // 翻转时末行在条上方约 38px（桌面，约 1.2 行）/ 110px（手机），且能吸收刘海屏 safe-area；内容很短、无
+  // 滚动时挂载即满足，按钮直接可用。
+  useEffect(() => {
+    const onScroll = () => {
+      if (typeof window === "undefined") return;
+      setNearBottom(window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 64);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    // 旋转屏幕/地址栏伸缩会改变 innerHeight，同一 handler 复用于 resize，避免状态晚一拍
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, []);
 
   // 周期性保存进度（15s 一次）
   // 分片发送 unsent 的全部秒数（每片 ≤30 秒，先认领再发送：发送前扣减，
@@ -393,7 +418,9 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
 
   // ---------- 完成 ----------
 
-  const atEnd = currentParagraph >= paragraphs.length - 1;
+  // 末段当前（Observer 判定，会提前）且真正滚到底附近（滚动监听）才算读完；只看段落
+  // 会在末行还盖在悬浮条下时就放行按钮（Issue #214）。进度保存与百分比不受此门控。
+  const atEnd = currentParagraph >= paragraphs.length - 1 && nearBottom;
   const isLastChapter = !book || book.chapterIndex >= book.totalChapters - 1;
   const finish = async () => {
     if (!initial.deliveryId && !book) return;
@@ -518,7 +545,16 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
           </p>
         ))}
       </article>
-      <div className="h-24" />
+      {/*
+        文末留空（Issue #214 纵深防御，非主修复）：让末行在滚到底时能停在悬浮条上方。
+        主修复是 atEnd 的 nearBottom 门控——100% 由 Observer 提前触发，只加留空时用户
+        仍会在 100% 处停住。留空尺寸：悬浮条 pill 高约 58px（按钮 h-9=36 + py-2.5=20 +
+        边框），占用的视口底部区桌面 24+58=82px、手机 72+58=130px（手机 bottom-72px 是
+        避开底部导航）；滚到底时末行距视口底 = 留空 + AppShell main 内边距（pb-28=112px，
+        md:pb-10=40px），余量桌面 144+40−82=+102px、手机 192+112−130=+174px。
+        文章与书籍共用此留空与悬浮条，改动覆盖两种阅读。
+      */}
+      <div data-testid="reader-bottom-spacer" className="h-48 md:h-36" />
 
       {/* 底部进度条 */}
       <div className="fixed inset-x-0 bottom-[72px] z-30 flex justify-center px-4 md:bottom-6">
