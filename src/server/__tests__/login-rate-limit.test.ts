@@ -164,13 +164,20 @@ describe("登录限流辅助函数（虚拟时间）", () => {
     expect(() => checkLoginRateLimit("brand-new-user", "198.51.100.7", t)).not.toThrow();
   });
 
-  it("resetLoginFailures 同时清掉用户名与 IP 的失败计数", () => {
+  it("resetLoginFailures 只清用户名计数、不清 IP 计数（Issue #173 N9）", () => {
     const t = 1_000_000;
     const ip = "203.0.113.56";
     for (let i = 0; i < LOGIN_MAX_FAILED_ATTEMPTS; i++) recordLoginFailure("u9", ip, t);
     expect(() => checkLoginRateLimit("u9", ip, t)).toThrow(RateLimitError);
     resetLoginFailures("u9", ip);
-    expect(() => checkLoginRateLimit("u9", ip, t)).not.toThrow();
+    // 用户名维度已清零：同一用户名不再被用户名锁拦住…
+    expect(() => checkLoginRateLimit("u9", "198.51.100.99", t)).not.toThrow();
+    // …但 IP 维度的累计失败仍在：同一 IP 换用户名仍被 IP 锁拦住
+    //（5 次失败未到 IP 阈值 20 次，此处补满到 20 次再断言）
+    for (let i = 0; i < LOGIN_IP_MAX_FAILED_ATTEMPTS - LOGIN_MAX_FAILED_ATTEMPTS; i++) {
+      recordLoginFailure(`spray-9-${i}`, ip, t);
+    }
+    expect(() => checkLoginRateLimit("another-user", ip, t)).toThrow(RateLimitError);
   });
 
   it("无真实 IP 时只按用户名限流（unknown 不共用一个键）", () => {

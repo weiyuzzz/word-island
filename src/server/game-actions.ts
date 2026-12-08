@@ -10,7 +10,9 @@ async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
   try {
     return { ok: true, data: await fn() };
   } catch (e) {
-    console.error("[action]", e);
+    // Issue #173 N13：日志只打印脱敏后的错误文案，不原样打印错误对象
+    //（原始错误可能含上游响应体 / 路径 / 凭证片段）；返回给客户端的同样是脱敏文案。
+    console.error("[action]", sanitizeError(e));
     return { ok: false, error: sanitizeError(e) };
   }
 }

@@ -35,6 +35,7 @@ import type { WordInput } from "@/lib/vocab/parse";
 import { normalizeWord } from "@/lib/utils";
 import { ensureSeeded } from "./player";
 import { currentUserId } from "./session";
+import { backupProgressSchema } from "./validate";
 
 export const BACKUP_VERSION = 2;
 
@@ -340,6 +341,16 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
   if (!backup || backup.app !== "word-island") throw new Error("不是 Word Island 的备份文件");
   if (backup.version !== 1 && backup.version !== 2) throw new Error(`不支持的备份版本：${backup.version}`);
   if (!Array.isArray(backup.decks)) throw new Error("备份文件缺少词库数据");
+  // Issue #173 N14：入库前用 zod 全量校验备份结构——枚举字段白名单
+  //（status / kind / mode 等只接受代码里真实存在的取值），字符串与数组
+  // 设上限；crafted 备份的非法枚举值在此被拦下，不再原样写入。
+  // 校验用解析后的值继续走（zod 会去掉未知字段、做 trim 等规范化）。
+  const parsed = backupProgressSchema.safeParse(backup);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new Error(`备份文件结构无效：${first.path.join(".")} ${first.message}`);
+  }
+  backup = parsed.data as ProgressBackup;
 
   await ensureSeeded();
   const uid = await currentUserId();
