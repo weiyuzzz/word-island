@@ -645,7 +645,7 @@ export function QuizSession({ session, initialProgress, onProgress, onExit, onRe
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, q, next, submit, result, dictLocalWrong, checkDictation, retryDictation]);
+  }, [phase, q, next, submit, result, displayCorrect, dictLocalWrong, checkDictation, retryDictation]);
 
   const hintText = useMemo(() => {
     if (!q || q.mode !== "spelling" || !usedHint) return null;

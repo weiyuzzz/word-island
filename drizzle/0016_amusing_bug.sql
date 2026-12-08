@@ -1,0 +1,1 @@
+CREATE INDEX "word_progress_user_next_review_idx" ON "word_progress" USING btree ("user_id","next_review_at");
