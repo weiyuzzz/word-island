@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { BookOpenText, Clock3, Flame, Newspaper, RefreshCw, Sparkles, CheckCircle2 } from "lucide-react";
-import { Button, Card, EmptyState, Pill, useToast } from "@/components/ui";
+import { BookOpenText, Clock3, Newspaper, RefreshCw, Sparkles } from "lucide-react";
+import { Button, Card, Pill, useToast } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { replaceDeliveryAction } from "@/server/actions";
 import type { ReadingToday } from "@/server/reading";
 
-/** 书屿 · 今日三槽位推送视图 */
+/** 书屿 · 推荐文章区（Issue #129）：今日三槽位推送（管理员推送的文章池） */
 
 const SLOT_ICON = { deep: Sparkles, broad: BookOpenText, news: Newspaper } as const;
 
@@ -49,8 +49,8 @@ export function ReadingTodayView({ initial, rewardCoins }: { initial: ReadingTod
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold tracking-tight">书屿 · 每日三读</h1>
-          <p className="mt-1 text-sm text-slate-500">精读巩固学习词，泛读拓宽视野，热读追今日新闻。读完拿 {rewardCoins} 金币。</p>
+          <h1 className="text-xl font-bold tracking-tight">推荐文章</h1>
+          <p className="mt-1 text-sm text-slate-500">管理员推送，每日三篇；文章不自动过期，管理员更新后才替换。读完拿 {rewardCoins} 金币。</p>
         </div>
         <Link href="/notes" className="text-sm font-medium text-ocean-600 hover:underline">
           拾贝笔记 →
@@ -113,35 +113,6 @@ export function ReadingTodayView({ initial, rewardCoins }: { initial: ReadingTod
           );
         })}
       </div>
-
-      <section>
-        <h2 className="mb-3 flex items-center gap-2 text-base font-semibold">
-          <Flame className="h-4 w-4 text-coral-500" />
-          往期阅读
-        </h2>
-        {initial.history.length === 0 ? (
-          <EmptyState icon={<BookOpenText className="h-6 w-6" />} title="还没有历史阅读" description="今天读完第一篇后，这里会记录你的阅读足迹" />
-        ) : (
-          <Card className="divide-y divide-slate-100">
-            {initial.history.map((h) => (
-              <Link key={h.id} href={`/reading/${h.article.id}`} className="flex items-center gap-3 px-4 py-3 transition hover:bg-slate-50">
-                {h.status === "finished" ? <CheckCircle2 className="h-4 w-4 shrink-0 text-leaf-500" /> : <div className="h-4 w-4 shrink-0 rounded-full border-2 border-slate-200" />}
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">{h.article.title}</div>
-                  <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-400">
-                    <span>{h.deliverDate}</span>
-                    <span>·</span>
-                    <span>{h.slot === "deep" ? "精读" : h.slot === "broad" ? "泛读" : "热读"}</span>
-                    <span>·</span>
-                    <span>{h.article.wordCount} 词</span>
-                  </div>
-                </div>
-                {h.status === "reading" && <Pill tone="sun">在读</Pill>}
-              </Link>
-            ))}
-          </Card>
-        )}
-      </section>
     </div>
   );
 }
