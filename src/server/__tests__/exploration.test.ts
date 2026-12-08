@@ -260,10 +260,9 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
     __setUserForTest(mainUser.id);
   });
 
-  // #24 阻塞，暂跳过：仅事务化无法阻止两次并发开始都通过 active 检查
-  // （Postgres READ COMMITTED 下两事务互不可见对方未提交的插入），实测两次
-  // 并发开始均成功、产生两场 active 远征。待 #24 的唯一约束落地后再启用。
-  it.skip("两次并发开始只产生一场远征 (#6 / #24)", async () => {
+  // Issue #174 N7：#24 的唯一约束已落地（schema.ts explorations_user_active_idx
+  // 部分唯一索引 + exploration.ts:488 onConflictDoNothing），取消 skip。
+  it("两次并发开始只产生一场远征 (#6 / #24)", async () => {
     const [mainUser] = await db.select({ id: users.id }).from(users).where(eq(users.username, "tester"));
     const concurrent = await createUserAccount("concurrent_tester", "test123456");
     __setUserForTest(concurrent.id);
