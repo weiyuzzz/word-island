@@ -43,6 +43,7 @@ app 依赖 `migrate: service_completed_successfully`。非 Docker 部署在
 | `0011_talented_cardiac` | Issue #126 书架：新建 `books`（`user_id` 为 NULL = 系统书）/ `chapters`（`paragraphs` jsonb，与 `articles` 同构）/ `book_progress`（每用户每本书一行）/ `book_highlights` / `book_notes`（与文章高亮、笔记同形，键为 book + 章节）。 |
 | `0013_new_abomination` | Issue #128 系统书推荐：`books` 新增 `recommended`（boolean，默认 false，仅系统书可标，书架里置顶）。8 本默认公版书不在迁移里，由 `scripts/seed-default-books.ts` 从 Project Gutenberg 导入，见 `docs/books.md`。 |
 | `0014_steady_kabuki` | Issue #128 系统书同名唯一：`books` 新增部分唯一索引 `books_system_title_uidx`（`title`，仅 `user_id IS NULL AND source='system'` 的行），并发重跑种子 / 两人同时推同名书时由索引兜底，冲突按“已在架”处理。 |
+| `0015_quiet_archive` | Issue #129 换一篇归档：新建 `article_delivery_replacements`（被换掉的投递行先归档再删，往期推荐文章区的数据源之一，与保留在 `article_deliveries` 里的往期投递合并展示）。 |
 
 有意保留的旧库差异（不处理，无害，见 0001 头部注释）：
 
@@ -67,7 +68,7 @@ docker compose up -d --build
 docker compose ps
 docker compose exec db psql -U postgres -d app_db -c \
   "select count(*) from information_schema.tables where table_schema='public';"
-# 应为 33；再查 drizzle.__drizzle_migrations 应有 12 条记录（0000–0011）
+# 应为 34；再查 drizzle.__drizzle_migrations 应有 16 条记录（0000–0015）
 ```
 
 回滚：停掉 app，`psql -d app_db < backup-*.sql` 恢复（或恢复 pgdata 卷），

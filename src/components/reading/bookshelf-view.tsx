@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { BookOpen, ChevronRight, Library, Plus, Trash2 } from "lucide-react";
+import { BookOpen, CheckCircle2, ChevronRight, Library, Plus, Trash2 } from "lucide-react";
 import { Button, Pill, useToast } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { createBookAction, deleteBookAction, importUserArticleFileAction, importUserArticleTextAction, importUserArticleUrlAction } from "@/server/actions";
 import type { BookBrief } from "@/server/books";
+import type { PastRecommendedItem } from "@/server/reading";
 import type { UserArticleBrief } from "@/server/user-articles";
 
 /**
@@ -33,7 +34,7 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
   return btoa(bin);
 }
 
-export function BookshelfView({ initial, imported }: { initial: BookBrief[]; imported: UserArticleBrief[] }) {
+export function BookshelfView({ initial, imported, pastRecommended }: { initial: BookBrief[]; imported: UserArticleBrief[]; pastRecommended: PastRecommendedItem[] }) {
   const router = useRouter();
   const toast = useToast();
   const [showForm, setShowForm] = useState(false);
@@ -179,7 +180,7 @@ export function BookshelfView({ initial, imported }: { initial: BookBrief[]; imp
           <p className="mt-1 text-sm text-slate-500">整本书慢慢读，断点续读；不占每日文章名额。</p>
         </div>
         <Button icon={<Plus className="h-4 w-4" />} onClick={() => setShowForm((v) => !v)}>
-          {showForm ? "收起" : "上架新书"}
+          {showForm ? "收起" : "导入我的书"}
         </Button>
       </div>
 
@@ -391,6 +392,41 @@ export function BookshelfView({ initial, imported }: { initial: BookBrief[]; imp
                   </Button>
                 </Link>
               </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {/* ---------- 往期推荐文章（Issue #129）：往期投递 + 被「换一篇」换掉的文章，不删除 ---------- */}
+      <div className="mb-6 mt-10 flex items-end justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold">往期推荐文章</h2>
+          <p className="mt-1 text-sm text-slate-500">以前推荐过的文章都在这里，换掉的也不会删。</p>
+        </div>
+      </div>
+
+      {pastRecommended.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-200 bg-white/60 px-4 py-8 text-center">
+          <p className="text-sm text-slate-500">还没有往期推荐文章，明天推荐更新后这里会出现旧文章。</p>
+        </div>
+      ) : (
+        <ul className="space-y-3">
+          {pastRecommended.map((h) => (
+            <li key={`${h.origin}-${h.id}`} className="rounded-2xl border border-slate-100 bg-white p-4 shadow-soft">
+              <Link href={`/reading/${h.article.id}`} className="flex items-center gap-3 transition hover:bg-slate-50">
+                {h.status === "finished" ? <CheckCircle2 className="h-4 w-4 shrink-0 text-leaf-500" /> : <div className="h-4 w-4 shrink-0 rounded-full border-2 border-slate-200" />}
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{h.article.title}</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                    <span>{h.deliverDate}</span>
+                    <span>·</span>
+                    <span>{h.slot === "deep" ? "精读" : h.slot === "broad" ? "泛读" : "热读"}</span>
+                    <span>·</span>
+                    <span>{h.article.wordCount} 词</span>
+                  </div>
+                </div>
+                {h.origin === "replaced" ? <Pill tone="slate">已替换</Pill> : h.status === "reading" ? <Pill tone="sun">在读</Pill> : null}
+              </Link>
             </li>
           ))}
         </ul>
