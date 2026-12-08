@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import {
@@ -25,6 +25,7 @@ import { ensureSeeded, resetSeededFlagForTest } from "../player";
 import { __setUserForTest } from "../test-session";
 import { createSession, finishSession, submitAnswer } from "../study";
 import { exportProgress, importProgress } from "../backup";
+import { MAX_BACKUP_JSON_BYTES, importProgressAction } from "../actions";
 import type { ProgressBackup } from "@/lib/types";
 
 async function resetDb() {
@@ -526,4 +527,205 @@ describe("备份导出 / 导入（Issue #14）", () => {
     expect(questsAfter).toHaveLength(2);
     expect(await canonQuests()).toEqual(questsBefore);
   });
+
+  describe("备份导入结构校验（Issue #173 N14）+ 日志脱敏（N13）", () => {
+  /** 最小合法备份骨架：其余段缺省，v1 兼容路径 */
+  function minimalBackup(): Record<string, unknown> {
+    return {
+      app: "word-island",
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      player: { name: "岛主", coins: 0, xp: 0, streak: 0, bestStreak: 0, dailyGoal: 30, totalAnswered: 0, totalCorrect: 0 },
+      decks: [],
+      achievements: [],
+      dailyStats: [],
+    };
+  }
+
+  function oneWordProgress(overrides: Record<string, unknown>): Record<string, unknown> {
+    return {
+      deckSlug: null,
+      deckName: "自建词库",
+      word: "apple",
+      wordKey: "apple",
+      status: "new",
+      proficiency: 0,
+      streak: 0,
+      correctCount: 0,
+      wrongCount: 0,
+      lapses: 0,
+      intervalMinutes: 0,
+      lastReviewedAt: null,
+      nextReviewAt: null,
+      firstLearnedAt: null,
+      masteredAt: null,
+      ...overrides,
+    };
+  }
+
+  it("非法 wordProgress.status 被拒绝，不入库", async () => {
+    const bad = minimalBackup();
+    bad.wordProgress = [oneWordProgress({ status: "hacked-status" })];
+    await expect(importProgress(bad as unknown as ProgressBackup)).rejects.toThrow("备份文件结构无效");
+  });
+
+  it("非法 studySessions.kind / reviewLogs.mode 被拒绝", async () => {
+    const badKind = minimalBackup();
+    badKind.studySessions = [
+      {
+        id: 1,
+        deckSlug: null,
+        deckName: "自建词库",
+        kind: "hacked-kind",
+        questions: [],
+        total: 0,
+        answered: 0,
+        correct: 0,
+        currentStreak: 0,
+        bestStreak: 0,
+        coinsEarned: 0,
+        xpEarned: 0,
+        bonusCoins: 0,
+        bonusXp: 0,
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+      },
+    ];
+    await expect(importProgress(badKind as unknown as ProgressBackup)).rejects.toThrow("备份文件结构无效");
+
+    const badMode = minimalBackup();
+    badMode.reviewLogs = [
+      {
+        deckSlug: null,
+        deckName: "自建词库",
+        word: "apple",
+        wordKey: "apple",
+        sessionId: null,
+        mode: "hacked-mode",
+        correct: true,
+        quality: 1,
+        responseMs: 1000,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    await expect(importProgress(badMode as unknown as ProgressBackup)).rejects.toThrow("备份文件结构无效");
+  });
+
+  it("探索 status 只接受 active/finished/retreated，won/lost 被拒绝（那是保卫战的取值）", async () => {
+    const bad = minimalBackup();
+    bad.explorations = [
+      {
+        regionKey: "meadow",
+        status: "won",
+        totalEvents: 0,
+        resolvedEvents: 0,
+        hearts: 3,
+        maxHearts: 3,
+        answered: 0,
+        correct: 0,
+        currentStreak: 0,
+        bestStreak: 0,
+        coinsEarned: 0,
+        xpEarned: 0,
+        monstersDefeated: 0,
+        chestsFound: 0,
+        bonusCoins: 0,
+        bonusXp: 0,
+        itemsFound: [],
+        report: [],
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+        events: [],
+      },
+    ];
+    await expect(importProgress(bad as unknown as ProgressBackup)).rejects.toThrow("备份文件结构无效");
+
+    // 合法取值应能导入：先建用户（外层 afterAll 之前，池仍可用）
+    await resetDb();
+    await setupUser("backuptester173exp");
+    const ok = minimalBackup();
+    (ok as { explorations: Record<string, unknown>[] }).explorations = [
+      { ...(bad.explorations as Record<string, unknown>[])[0], status: "finished" },
+    ];
+    await expect(importProgress(ok as unknown as ProgressBackup)).resolves.toBeDefined();
+  });
+
+  it("非法事件 kind / 保卫战 status 被拒绝", async () => {
+    const badEvent = minimalBackup();
+    badEvent.explorations = [
+      {
+        regionKey: "meadow",
+        status: "active",
+        totalEvents: 1,
+        resolvedEvents: 0,
+        hearts: 3,
+        maxHearts: 3,
+        answered: 0,
+        correct: 0,
+        currentStreak: 0,
+        bestStreak: 0,
+        coinsEarned: 0,
+        xpEarned: 0,
+        monstersDefeated: 0,
+        chestsFound: 0,
+        bonusCoins: 0,
+        bonusXp: 0,
+        itemsFound: [],
+        report: [],
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+        events: [
+          { eventKey: "e1", kind: "hacked-kind", position: 0, status: "pending", payload: {}, coinsEarned: 0, xpEarned: 0, resolvedAt: null },
+        ],
+      },
+    ];
+    await expect(importProgress(badEvent as unknown as ProgressBackup)).rejects.toThrow("备份文件结构无效");
+
+    const badRaid = minimalBackup();
+    badRaid.islandRaids = [
+      {
+        day: "2026-12-09",
+        waves: [],
+        status: "finished",
+        wavesTotal: 0,
+        wavesResolved: 0,
+        hearts: 3,
+        maxHearts: 3,
+        coinsEarned: 0,
+        createdAt: new Date().toISOString(),
+        finishedAt: null,
+      },
+    ];
+    await expect(importProgress(badRaid as unknown as ProgressBackup)).rejects.toThrow("备份文件结构无效");
+  });
+
+  it("超大 JSON 文本被 importProgressAction 直接拒绝（5MB 上限）", async () => {
+    await resetDb();
+    const uid = await setupUser("backuptester173size");
+    void uid;
+    const { content } = await exportProgress();
+    const padded = content + " ".repeat(MAX_BACKUP_JSON_BYTES + 1);
+    expect(padded.length).toBeGreaterThan(MAX_BACKUP_JSON_BYTES);
+    const res = await importProgressAction(padded);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain("备份文件过大");
+  });
+
+  it("run() 日志不打印原始错误对象（Issue #173 N13）：crafted 备份里的标记串不出现在 console.error 里", async () => {
+    const marker = "SECRET_MARKER_173_N13";
+    const bad = minimalBackup();
+    bad.wordProgress = [oneWordProgress({ status: marker })];
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await importProgressAction(JSON.stringify(bad));
+      expect(res.ok).toBe(false);
+      const logged = spy.mock.calls.map((c) => c.map(String).join(" ")).join("\n");
+      expect(logged).not.toContain(marker);
+      // 脱敏后只剩通用文案，不回显 zod 原始错误（含 received 值）
+      expect(logged).toContain("操作失败，请稍后重试");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
 });

@@ -322,6 +322,271 @@ export const gameSchemas = {
 export type SchemaKey = keyof typeof schemas;
 export type GameSchemaKey = keyof typeof gameSchemas;
 
+// ---------- 备份导入结构校验（Issue #173 N14） ----------
+//
+// importProgress 此前只校验 app / version / decks 是数组，status / kind / mode
+// 等枚举字段原样写入——crafted 备份可向自账号注入非法枚举值（仅自伤，
+// 只能导入自己的账号）。本 schema 在入库前做白名单校验：枚举字段只接受
+// 代码里真实存在的取值，字符串与数组一律设上限；v1 备份缺失的可选段
+// （wordProgress / reviewLogs / … / taskClaims）保持 optional，仍可导入。
+// 校验失败时 importProgress 抛“备份文件结构无效：<首条 issue>”。
+// 另见 actions.ts importProgressAction 的 JSON 文本大小上限（5MB）。
+
+const QUIZ_MODE = z.enum(["en2zh", "zh2en", "spelling", "context", "listen", "synonym", "antonym", "sentence", "dictation"]);
+// 探索场次状态（exploration.ts:700/829）：进行中 / 已完成 / 撤退；保卫战另用 won/lost
+const EXPLORATION_STATUS = z.enum(["active", "finished", "retreated"]);
+const RAID_STATUS = z.enum(["active", "won", "lost"]);
+const EVENT_KIND = z.enum(["monster", "boss", "npc", "treasure", "bottle", "stone", "cave", "rest"]);
+const EVENT_STATUS = z.enum(["pending", "resolved"]);
+/** ISO 8601 时间戳（exportProgress 一律用 toISOString 导出）；日期字段另用短串 */
+const ISO_DATETIME = z.string().datetime({ offset: true });
+const ISO_DATETIME_NULLABLE = z.string().datetime({ offset: true }).nullable();
+/** YYYY-MM-DD 日期（lastStudyDate / dailyStats.date / taskClaims.date / islandRaids.day） */
+const DATE_ONLY = z.string().trim().min(1).max(10);
+const DATE_ONLY_NULLABLE = z.string().trim().min(1).max(10).nullable();
+
+const BACKUP_QUESTION = z.object({
+  wordId: z.number().int().positive(),
+  mode: QUIZ_MODE,
+  options: z.array(z.string().max(128)).max(10),
+  correct: z.string().max(128),
+  prompt: z.string().max(512).nullable(),
+  isNew: z.boolean(),
+  answered: z.boolean(),
+  wasCorrect: z.boolean().nullable(),
+});
+
+export const backupProgressSchema = z.object({
+  app: z.literal("word-island"),
+  version: z.union([z.literal(1), z.literal(2)]),
+  exportedAt: ISO_DATETIME,
+  player: z.object({
+    name: z.string().trim().min(1).max(64),
+    coins: z.number().int().min(0).max(100000000),
+    xp: z.number().int().min(0).max(100000000),
+    streak: z.number().int().min(0).max(100000),
+    bestStreak: z.number().int().min(0).max(100000),
+    dailyGoal: z.number().int().min(1).max(200),
+    totalAnswered: z.number().int().min(0).max(100000000),
+    totalCorrect: z.number().int().min(0).max(100000000),
+    lastStudyDate: DATE_ONLY_NULLABLE.optional(),
+    lastLoginRewardDate: DATE_ONLY_NULLABLE.optional(),
+  }),
+  decks: z
+    .array(
+      z.object({
+        slug: z.string().trim().min(1).max(128).nullable().optional(),
+        name: z.string().trim().min(1).max(64),
+        kind: z.enum(["builtin", "custom"]),
+        color: z.string().trim().min(1).max(32),
+        description: z.string().max(1024),
+        words: z.array(WORD_INPUT).max(5000),
+      }),
+    )
+    .max(200),
+  achievements: z.array(z.object({ key: z.string().trim().min(1).max(128), unlockedAt: ISO_DATETIME })).max(10000),
+  dailyStats: z
+    .array(
+      z.object({
+        date: DATE_ONLY,
+        newLearned: z.number().int().min(0).max(1000000),
+        reviewed: z.number().int().min(0).max(1000000),
+        correct: z.number().int().min(0).max(1000000),
+        total: z.number().int().min(0).max(1000000),
+        coinsEarned: z.number().int().min(0).max(100000000),
+        xpEarned: z.number().int().min(0).max(100000000),
+        sessionsCompleted: z.number().int().min(0).max(1000000),
+        bestStreak: z.number().int().min(0).max(100000).optional(),
+        articlesRead: z.number().int().min(0).max(1000000).optional(),
+        readingSeconds: z.number().int().min(0).max(100000000).optional(),
+      }),
+    )
+    .max(10000),
+  wordProgress: z
+    .array(
+      z.object({
+        deckSlug: z.string().trim().min(1).max(128).nullable(),
+        deckName: z.string().trim().min(1).max(64),
+        word: z.string().trim().min(1).max(64),
+        wordKey: z.string().trim().min(1).max(64),
+        status: WORD_STATUS,
+        proficiency: z.number().int().min(0).max(100),
+        streak: z.number().int().min(0).max(1000000),
+        correctCount: z.number().int().min(0).max(100000000),
+        wrongCount: z.number().int().min(0).max(100000000),
+        lapses: z.number().int().min(0).max(100000000),
+        intervalMinutes: z.number().int().min(0).max(100000000),
+        weight: z.number().min(0).max(1000).optional(),
+        spellStreak: z.number().int().min(0).max(1000000).optional(),
+        reviewStreak: z.number().int().min(0).max(1000000).optional(),
+        conquered: z.boolean().optional(),
+        known: z.boolean().optional(),
+        lastReviewedAt: ISO_DATETIME_NULLABLE,
+        nextReviewAt: ISO_DATETIME_NULLABLE,
+        firstLearnedAt: ISO_DATETIME_NULLABLE,
+        masteredAt: ISO_DATETIME_NULLABLE,
+      }),
+    )
+    .max(10000)
+    .optional(),
+  reviewLogs: z
+    .array(
+      z.object({
+        deckSlug: z.string().trim().min(1).max(128).nullable(),
+        deckName: z.string().trim().min(1).max(64),
+        word: z.string().trim().min(1).max(64),
+        wordKey: z.string().trim().min(1).max(64),
+        sessionId: z.number().int().positive().nullable(),
+        mode: QUIZ_MODE,
+        correct: z.boolean(),
+        quality: z.number().int().min(0).max(2),
+        responseMs: z.number().int().min(0).max(3600000),
+        createdAt: ISO_DATETIME,
+      }),
+    )
+    .max(10000)
+    .optional(),
+  studySessions: z
+    .array(
+      z.object({
+        id: z.number().int().positive(),
+        deckSlug: z.string().trim().min(1).max(128).nullable(),
+        deckName: z.string().trim().min(1).max(64),
+        kind: SESSION_KIND,
+        questions: z.array(BACKUP_QUESTION).max(200),
+        total: z.number().int().min(0).max(1000000),
+        answered: z.number().int().min(0).max(1000000),
+        correct: z.number().int().min(0).max(1000000),
+        currentStreak: z.number().int().min(0).max(1000000),
+        bestStreak: z.number().int().min(0).max(1000000),
+        coinsEarned: z.number().int().min(0).max(100000000),
+        xpEarned: z.number().int().min(0).max(100000000),
+        bonusCoins: z.number().int().min(0).max(100000000),
+        bonusXp: z.number().int().min(0).max(100000000),
+        startedAt: ISO_DATETIME,
+        finishedAt: ISO_DATETIME_NULLABLE,
+      }),
+    )
+    .max(10000)
+    .optional(),
+  explorations: z
+    .array(
+      z.object({
+        regionKey: z.string().trim().min(1).max(128),
+        status: EXPLORATION_STATUS,
+        totalEvents: z.number().int().min(0).max(1000000),
+        resolvedEvents: z.number().int().min(0).max(1000000),
+        hearts: z.number().int().min(0).max(1000000),
+        maxHearts: z.number().int().min(0).max(1000000),
+        answered: z.number().int().min(0).max(1000000),
+        correct: z.number().int().min(0).max(1000000),
+        currentStreak: z.number().int().min(0).max(1000000),
+        bestStreak: z.number().int().min(0).max(1000000),
+        coinsEarned: z.number().int().min(0).max(100000000),
+        xpEarned: z.number().int().min(0).max(100000000),
+        monstersDefeated: z.number().int().min(0).max(1000000),
+        chestsFound: z.number().int().min(0).max(1000000),
+        bonusCoins: z.number().int().min(0).max(100000000),
+        bonusXp: z.number().int().min(0).max(100000000),
+        itemsFound: z.array(z.string().trim().min(1).max(128)).max(100),
+        report: z.array(z.unknown()).max(1000),
+        startedAt: ISO_DATETIME,
+        finishedAt: ISO_DATETIME_NULLABLE,
+        events: z
+          .array(
+            z.object({
+              eventKey: z.string().trim().min(1).max(128),
+              kind: EVENT_KIND,
+              position: z.number().int().min(0).max(1000000),
+              status: EVENT_STATUS,
+              // 事件负载结构复杂且只影响自账号展示，大小由 JSON 文本上限兜底，此处原样放行
+              payload: z.unknown(),
+              coinsEarned: z.number().int().min(0).max(100000000),
+              xpEarned: z.number().int().min(0).max(100000000),
+              resolvedAt: ISO_DATETIME_NULLABLE,
+            }),
+          )
+          .max(1000),
+      }),
+    )
+    .max(10000)
+    .optional(),
+  islandRaids: z
+    .array(
+      z.object({
+        day: DATE_ONLY,
+        waves: z
+          .array(
+            z.object({
+              wordId: z.number().int().positive(),
+              word: z.string().max(128),
+              meaning: z.string().max(512),
+              mode: z.enum(["en2zh", "zh2en"]),
+              options: z.array(z.string().max(128)).max(10),
+              correctIndex: z.number().int().min(0).max(9),
+              monster: z.string().max(128),
+            }),
+          )
+          .max(100),
+        status: RAID_STATUS,
+        wavesTotal: z.number().int().min(0).max(1000000),
+        wavesResolved: z.number().int().min(0).max(1000000),
+        hearts: z.number().int().min(0).max(1000000),
+        maxHearts: z.number().int().min(0).max(1000000),
+        coinsEarned: z.number().int().min(0).max(100000000),
+        createdAt: ISO_DATETIME,
+        finishedAt: ISO_DATETIME_NULLABLE,
+      }),
+    )
+    .max(10000)
+    .optional(),
+  regionProgress: z
+    .array(
+      z.object({
+        regionKey: z.string().trim().min(1).max(128),
+        runs: z.number().int().min(0).max(100000000),
+        eventsResolved: z.number().int().min(0).max(100000000),
+        monstersDefeated: z.number().int().min(0).max(100000000),
+        chestsFound: z.number().int().min(0).max(100000000),
+        lastRunAt: ISO_DATETIME_NULLABLE,
+      }),
+    )
+    .max(10000)
+    .optional(),
+  playerQuests: z
+    .array(
+      z.object({
+        questKey: z.string().trim().min(1).max(128),
+        npcKey: z.string().trim().min(1).max(128),
+        progress: z.number().int().min(0).max(100000000),
+        target: z.number().int().min(0).max(100000000),
+        claimedAt: ISO_DATETIME_NULLABLE,
+      }),
+    )
+    .max(10000)
+    .optional(),
+  inventory: z
+    .array(z.object({ itemKey: z.string().trim().min(1).max(128), qty: z.number().int().min(0).max(100000000) }))
+    .max(10000)
+    .optional(),
+  buildings: z
+    .array(
+      z.object({
+        type: z.string().trim().min(1).max(128),
+        level: z.number().int().min(0).max(1000000),
+        slot: z.number().int().min(0).max(1000000),
+        builtAt: ISO_DATETIME,
+        upgradedAt: ISO_DATETIME_NULLABLE,
+      }),
+    )
+    .max(10000)
+    .optional(),
+  taskClaims: z
+    .array(z.object({ date: DATE_ONLY, taskKey: z.string().trim().min(1).max(128), claimedAt: ISO_DATETIME }))
+    .max(10000)
+    .optional(),
+});
+
 function isKnownError(e: unknown): boolean {
   if (!(e instanceof Error)) return false;
   const msg = e.message;

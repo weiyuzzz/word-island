@@ -2,8 +2,8 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { db } from "@/db";
 import { sessions, users } from "@/db/schema";
-import { and, eq, gt } from "drizzle-orm";
-import { checkAdminConfirmRateLimit, recordAdminConfirmFailure, resetAdminConfirmFailures } from "./rate-limit";
+import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
+import { checkAdminConfirmRateLimit, isProxyTrusted, recordAdminConfirmFailure, resetAdminConfirmFailures } from "./rate-limit";
 
 export const SESSION_COOKIE = "wi_session";
 /** 历史遗留 cookie 名：旧版 gate 直接把该 cookie 设为会话 token（Issue #10），
@@ -64,15 +64,53 @@ export interface SessionUser {
 export async function createSession(userId: number): Promise<void> {
   const token = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 3600 * 1000);
+  // Issue #173 N8：登录时盘点会话——
+  // 1. 顺带清掉全部已过期会话行（本仓无独立定时任务，借登录时机清理；
+  //    expiresAt 有索引，见迁移 0015）；
+  // 2. 每用户并发会话上限 MAX_SESSIONS_PER_USER：新建后只保留该用户最新
+  //    的 N 个有效会话，更旧的删掉，避免“每次登录插新行、旧行永不回收”
+  //    导致 sessions 表无界增长。
+  await cleanupExpiredSessions();
   await db.insert(sessions).values({ token, userId, expiresAt });
+  const alive = await db
+    .select({ token: sessions.token })
+    .from(sessions)
+    .where(and(eq(sessions.userId, userId), gt(sessions.expiresAt, new Date())))
+    .orderBy(desc(sessions.createdAt), desc(sessions.token));
+  const excess = alive.slice(MAX_SESSIONS_PER_USER);
+  if (excess.length > 0) {
+    await db.delete(sessions).where(
+      inArray(
+        sessions.token,
+        excess.map((r) => r.token),
+      ),
+    );
+  }
   const jar = await cookies();
   jar.set(SESSION_COOKIE, token, await sessionCookieOptions(SESSION_DAYS * 24 * 3600));
 }
 
+/** 每用户最多同时保留的会话数（Issue #173 N8）：登录/注册建新会话时回收更旧的 */
+export const MAX_SESSIONS_PER_USER = 5;
+
 /**
- * Cookie 是否带 secure 标志（#8）：
- * - 有请求上下文时按实际协议决定：反代传来的 x-forwarded-proto=https 才加 secure。
- *   生产 HTTPS（Cloudflare Tunnel 等 TLS 终止）→ secure；明文 HTTP → 明确豁免。
+ * 删除全部已过期会话行，返回删除行数（Issue #173 N8）。
+ * 本仓无独立定时任务，由 createSession 在每次登录时顺带调用；也可由管理
+ * 员手动调用。token 是主键（天然唯一），userId / expiresAt 有索引（迁移 0015）。
+ */
+export async function cleanupExpiredSessions(): Promise<number> {
+  const deleted = await db.delete(sessions).where(lt(sessions.expiresAt, new Date())).returning({ token: sessions.token });
+  return deleted.length;
+}
+
+/**
+ * Cookie 是否带 secure 标志（#8，Issue #173 N10）：
+ * - 有请求上下文时按实际协议决定，但 x-forwarded-proto 只在可信反代
+ *   声明（TRUST_PROXY，见 rate-limit.ts 的 isProxyTrusted）时才采信：
+ *   直连模式下该头是客户端直传的，任何人都能伪造，必须忽略——否则
+ *   同一服务经 HTTPS 反代与直接 HTTP（如 Tailscale http://100.x:3000）
+ *   同时可达时，secure 标志判定完全取决于攻击者可控的请求头。
+ *   直连模式一律返回 false（直连即明文 HTTP）。
  * - 明文 HTTP 必须豁免：本地开发是 http://localhost，树莓派部署文档推荐的
  *   Tailscale 访问也是 http://100.x.x.x:3000；secure cookie 在明文 HTTP 下浏览器
  *   根本不会存，加了就登录不上。
@@ -80,11 +118,17 @@ export async function createSession(userId: number): Promise<void> {
  *   请求上下文，如测试/脚本）时才兜底用 NODE_ENV；headers() 成功但头缺失说明
  *   是直连请求、即明文 HTTP，必须返回 false——不能用 NODE_ENV=production
  *   兜底，否则 Tailscale 直连部署（NODE_ENV=production、无反代头）会误加 secure。
+ * - 生产只经 HTTPS 反代暴露、不直接暴露 HTTP 端口，见
+ *   docs/deploy-raspberry-pi.md「限流 IP 信任设置（TRUST_PROXY）」。
  */
 export async function shouldUseSecureCookies(): Promise<boolean> {
   let proto: string | undefined;
   try {
-    proto = (await headers())
+    const h = await headers();
+    // 直连模式不信任任何客户端自带的协议头（与 clientIpFromHeaders 同款约定）：
+    // 有请求上下文时直接返回 false，不读 x-forwarded-proto。
+    if (!isProxyTrusted()) return false;
+    proto = h
       .get("x-forwarded-proto")
       ?.split(",")[0]
       ?.trim()
