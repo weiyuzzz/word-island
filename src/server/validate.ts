@@ -250,7 +250,7 @@ export const schemas = {
   }),
   saveBookProgress: z.object({
     bookId: z.number().int().positive(),
-    chapterIndex: z.number().int().min(0).max(10000),
+    chapterIndex: z.number().int().min(0).max(100000), // Issue #127：50MB TXT 约 1.7 万章，上限放宽
     paragraphIndex: z.number().int().min(0).max(500),
     addSeconds: z.number().int().min(0).max(30),
   }),
@@ -258,7 +258,7 @@ export const schemas = {
   deleteBook: z.number().int().positive(),
   saveBookHighlight: z.object({
     bookId: z.number().int().positive(),
-    chapterIndex: z.number().int().min(0).max(10000),
+    chapterIndex: z.number().int().min(0).max(100000), // Issue #127：50MB TXT 约 1.7 万章，上限放宽
     paragraphIndex: z.number().int().min(0).max(500),
     startOffset: z.number().int().min(0).max(5000),
     endOffset: z.number().int().min(1).max(5001),
@@ -267,7 +267,7 @@ export const schemas = {
   removeBookHighlight: z.number().int().positive(),
   saveBookNote: z.object({
     bookId: z.number().int().positive(),
-    chapterIndex: z.number().int().min(0).max(10000),
+    chapterIndex: z.number().int().min(0).max(100000), // Issue #127：50MB TXT 约 1.7 万章，上限放宽
     paragraphIndex: z.number().int().min(0).max(500),
     startOffset: z.number().int().min(0).max(5000),
     endOffset: z.number().int().min(0).max(5001),

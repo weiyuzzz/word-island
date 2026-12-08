@@ -19,8 +19,11 @@ import { currentUserId, requireAdmin } from "./session";
  */
 
 export const BOOK_FINISH_REWARD = { coins: 150, xp: 50 } as const;
-/** TXT / EPUB 单次导入上限：TXT 200 万字符；EPUB base64 约 10MB 原文件 */
-export const MAX_TXT_CHARS = 2_000_000;
+/** Issue #127：单本文件上限 50MB（EPUB/TXT 均为原始文件字节数） */
+export const MAX_BOOK_FILE_BYTES = 50 * 1024 * 1024;
+/** Issue #127：一次导入最多 3 本 */
+export const MAX_BOOKS_PER_IMPORT = 3;
+/** Server Actions 入口的 EPUB base64 字符上限（约 10MB 原文件；框架 bodySizeLimit 15mb 兜底） */
 export const MAX_EPUB_BASE64_CHARS = 14_000_000;
 
 export interface BookBrief {
@@ -73,6 +76,18 @@ interface ParsedBook {
   chapters: SplitChapter[];
 }
 
+/** 按原始文件字节解析并校验导入内容（txt/epub），与归属无关；createBook 与 importMyBooks 共用 */
+function parseBookData(title: string, author: string, format: "txt" | "epub", data: Buffer): ParsedBook {
+  if (data.length > MAX_BOOK_FILE_BYTES) throw new Error("文件过大（单本最多 50MB）");
+  if (format === "txt") {
+    const split = splitTxtToChapters(data.toString("utf-8"));
+    if (split.length === 0) throw new Error("文本内容为空，切不出章节");
+    return { title, author, chapters: split };
+  }
+  const epub = splitEpubToChapters(data);
+  return { title, author: author || epub.author, chapters: epub.chapters };
+}
+
 /** 解析并校验导入内容（txt/epub），与归属无关；createBook 与 insertSystemBook 共用 */
 function parseBookContent(input: CreateBookInput): ParsedBook {
   const title = input.title.trim();
@@ -80,10 +95,8 @@ function parseBookContent(input: CreateBookInput): ParsedBook {
   if (title.length > 300) throw new Error("书名过长");
   const author = (input.author ?? "").trim().slice(0, 200);
   if (input.format === "txt") {
-    if (input.content.length > MAX_TXT_CHARS) throw new Error("文本过长（单次最多 200 万字符）");
-    const split = splitTxtToChapters(input.content);
-    if (split.length === 0) throw new Error("文本内容为空，切不出章节");
-    return { title, author, chapters: split };
+    // 旧 2M 字符上限改为文件字节上限（Issue #127：单本 50MB）；粘贴路径仍受 Server Actions 体积限制
+    return parseBookData(title, author, "txt", Buffer.from(input.content, "utf-8"));
   }
   if (input.content.length > MAX_EPUB_BASE64_CHARS) throw new Error("EPUB 文件过大（单次最多约 10MB）");
   let buf: Buffer;
@@ -93,8 +106,7 @@ function parseBookContent(input: CreateBookInput): ParsedBook {
     throw new Error("EPUB 文件无效");
   }
   if (buf.length === 0) throw new Error("EPUB 文件无效");
-  const epub = splitEpubToChapters(buf);
-  return { title, author: author || epub.author, chapters: epub.chapters };
+  return parseBookData(title, author, "epub", buf);
 }
 
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -112,9 +124,13 @@ async function insertParsedBook(
     .insert(books)
     .values({ userId: owner.userId, title: parsed.title, author: parsed.author, source: owner.source, totalChapters: parsed.chapters.length, wordCount, level, recommended: owner.recommended })
     .returning({ id: books.id });
-  await tx.insert(chapters).values(
-    parsed.chapters.map((c, i) => ({ bookId: book.id, chapterIndex: i, title: c.title, paragraphs: c.paragraphs, wordCount: c.wordCount })),
-  );
+  const rows = parsed.chapters.map((c, i) => ({ bookId: book.id, chapterIndex: i, title: c.title, paragraphs: c.paragraphs, wordCount: c.wordCount }));
+  // Postgres 单条语句最多 65535 个绑定参数，每章 5 个参数，一次写入 >13107 章必失败
+  //（Issue #127：50MB TXT 约 1.7 万章）。分批写入，仍在同一事务内。
+  const CHAPTER_INSERT_BATCH = 1000;
+  for (let i = 0; i < rows.length; i += CHAPTER_INSERT_BATCH) {
+    await tx.insert(chapters).values(rows.slice(i, i + CHAPTER_INSERT_BATCH));
+  }
   return book.id;
 }
 
@@ -123,6 +139,87 @@ export async function createBook(input: CreateBookInput): Promise<{ bookId: numb
   const parsed = parseBookContent(input);
   const bookId = await db.transaction(async (tx) => insertParsedBook(tx, { userId: uid, source: input.format, recommended: false }, parsed));
   return { bookId, chapterCount: parsed.chapters.length };
+}
+
+export interface ImportBookFile {
+  filename: string;
+  title?: string;
+  author?: string;
+  /** 原始文件字节（路由直传，不走 base64） */
+  data: Buffer;
+}
+
+export type ImportBookResult =
+  | { filename: string; ok: true; bookId: number; title: string; chapterCount: number }
+  | { filename: string; ok: false; error: string };
+
+/** 逐本导入可透传给用户的业务错误（精确匹配）：其它错误一律返回通用文案。
+ * 注意不能用 validate.ts 的 sanitizeError（子串白名单）：数据库/驱动错误会把
+ * 完整 INSERT 语句与全书内容塞进 message，一旦正文含有“阅读/文章”等词就会漏过，
+ * 泄露表结构与原文。白名单新增业务文案时同步加在这里。 */
+const IMPORT_ERROR_EXACT = new Set([
+  "只支持 .txt / .epub 文件",
+  "请输入书名",
+  "书名过长",
+  "标题无效",
+  "作者无效",
+  "文件过大（单本最多 50MB）",
+  "文本内容为空，切不出章节",
+]);
+
+function toImportError(e: unknown): string {
+  if (e instanceof Error) {
+    if (IMPORT_ERROR_EXACT.has(e.message)) return e.message;
+    if (e.message.startsWith("EPUB 文件无效") || e.message.startsWith("不是有效的 EPUB 文件")) return e.message;
+  }
+  return "导入失败，请稍后重试";
+}
+
+/** 导入一本：扩展名 / 体积 / 标题 / 作者校验、解析、落库（独立事务）。
+ * 调用方是 importMyBooks（批量）与 /api/books/import 路由（逐本直调，避免
+ * 一次性持有全部 Buffer）。 */
+async function importOneBook(uid: number, f: ImportBookFile): Promise<ImportBookResult> {
+  const filename = (f.filename ?? "").trim();
+  try {
+    if (typeof f.title !== "undefined" && typeof f.title !== "string") throw new Error("标题无效");
+    if (typeof f.author !== "undefined" && typeof f.author !== "string") throw new Error("作者无效");
+    if (!/\.(txt|epub)$/i.test(filename)) throw new Error("只支持 .txt / .epub 文件");
+    const title = (f.title ?? "").trim() || filename.replace(/\.(txt|epub)$/i, "");
+    if (!title) throw new Error("请输入书名");
+    if (title.length > 300) throw new Error("书名过长");
+    const author = (f.author ?? "").trim().slice(0, 200);
+    const format = filename.toLowerCase().endsWith(".epub") ? "epub" : "txt";
+    const parsed = parseBookData(title, author, format, f.data);
+    const bookId = await db.transaction(async (tx) => insertParsedBook(tx, { userId: uid, source: format, recommended: false }, parsed));
+    return { filename, ok: true, bookId, title, chapterCount: parsed.chapters.length };
+  } catch (e) {
+    console.error("[importMyBooks] 导入失败", filename, e);
+    return { filename, ok: false, error: toImportError(e) };
+  }
+}
+
+/**
+ * 用户批量导入自己的书（Issue #127）：
+ * 一次 1–3 本，单本文件 ≤50MB；EPUB 按 spine 章节结构，TXT 按标题/长度切章；
+ * 每本独立事务：一本失败不影响其它本，逐本返回结果；归属一律当前用户，
+ * 仅本人可见（listBooks/getVisibleBook 已隔离，不进公共库、不可分享）。
+ * 同一文件重复导入会产生两本相同的书（Issue 未要求去重，见 docs/books.md）。
+ */
+export async function importMyBooks(files: ImportBookFile[]): Promise<{ results: ImportBookResult[] }> {
+  const uid = await currentUserId();
+  if (files.length === 0) throw new Error("请至少选择一本书");
+  if (files.length > MAX_BOOKS_PER_IMPORT) throw new Error("一次最多导入 3 本书");
+  const results: ImportBookResult[] = [];
+  for (const f of files) {
+    results.push(await importOneBook(uid, f));
+  }
+  return { results };
+}
+
+/** 路由逐本直调入口：与 importMyBooks 同一本逻辑，不做批量数校验（路由已验过）。 */
+export async function importOneBookFile(f: ImportBookFile): Promise<ImportBookResult> {
+  const uid = await currentUserId();
+  return importOneBook(uid, f);
 }
 
 export interface InsertSystemBookInput extends CreateBookInput {
