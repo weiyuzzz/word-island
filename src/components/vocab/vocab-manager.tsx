@@ -485,11 +485,11 @@ export function VocabManager({ initialDecks, initialDeckId, initialAudioStats, a
               </div>
               <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
                 {STATUS_FILTERS.map((f) => (
-                  <button key={f.key} type="button" onClick={() => setStatus(f.key)} className={cn("h-9 shrink-0 rounded-xl px-3 text-xs font-medium transition", status === f.key ? "bg-ink text-white" : "bg-white text-slate-500 hover:bg-slate-100")}>
+                  <button key={f.key} type="button" aria-pressed={status === f.key} onClick={() => setStatus(f.key)} className={cn("h-9 shrink-0 rounded-xl px-3 text-xs font-medium transition", status === f.key ? "bg-ink text-white" : "bg-white text-slate-500 hover:bg-slate-100")}>
                     {f.label}
                   </button>
                 ))}
-                <button type="button" onClick={() => setWrongOnly((v) => !v)} className={cn("inline-flex h-9 shrink-0 items-center gap-1 rounded-xl px-3 text-xs font-medium transition", wrongOnly ? "bg-coral-500 text-white" : "bg-white text-slate-500 hover:bg-slate-100")}>
+                <button type="button" aria-pressed={wrongOnly} onClick={() => setWrongOnly((v) => !v)} className={cn("inline-flex h-9 shrink-0 items-center gap-1 rounded-xl px-3 text-xs font-medium transition", wrongOnly ? "bg-coral-500 text-white" : "bg-white text-slate-500 hover:bg-slate-100")}>
                   <AlertCircle className="h-3.5 w-3.5" /> 错词
                 </button>
               </div>

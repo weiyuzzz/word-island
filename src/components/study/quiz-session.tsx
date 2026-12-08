@@ -205,8 +205,8 @@ function Prompt({ q }: { q: ClientQuestion }) {
   if (q.mode === "en2zh") {
     return (
       <div className="text-center">
-        <div className="flex items-center justify-center gap-3">
-          <h2 className="text-4xl font-bold tracking-tight md:text-5xl">{q.word}</h2>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <h2 className="min-w-0 break-words text-4xl font-bold tracking-tight md:text-5xl">{q.word}</h2>
           <SpeakButton text={q.word ?? ""} />
         </div>
         <div className="mt-2 flex items-center justify-center gap-2 text-sm text-slate-500">
@@ -316,7 +316,9 @@ function DictationView({ target, typed, onType, attempt, stage, locked, pending,
   };
 
   const maxLen = Math.max(target.length, typed.length);
-  const wordRowClass = "flex items-baseline justify-center gap-0 pb-2 font-mono text-3xl leading-none tracking-[0.25em] sm:text-4xl";
+  // Issue #171 FE-4：逐字母行窄屏换行不断行外溢（长词 14 字母+ 在 360px 屏约 400px+）；
+  // flex-wrap 让字母换到第二行而非横向溢出，居中对齐保持不变。
+  const wordRowClass = "flex flex-wrap items-baseline justify-center gap-0 pb-2 font-mono text-3xl leading-none tracking-[0.25em] sm:text-4xl";
 
   return (
     <div className="mt-6">

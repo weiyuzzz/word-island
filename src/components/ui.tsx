@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { CheckCircle2, Info, Loader2, Volume2, X, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { proficiencyLabel } from "@/lib/game/srs";
@@ -117,6 +117,9 @@ export function FamiliarityTag({ proficiency, className, showValue = false }: { 
 export function Modal({ open, onClose, title, children, footer, size = "md" }: { open: boolean; onClose: () => void; title?: ReactNode; children: ReactNode; footer?: ReactNode; size?: "md" | "lg" }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
+  // Issue #171 FE-6：无障碍名称——标题节点 id + dialog 的 aria-labelledby，
+  // 读屏不再播报无名对话框；无 title 时不设（避免指向不存在的 id）。
+  const titleId = useId();
   // 用 ref 保存 onClose：调用方常传内联函数，若放入依赖会让下方 effect 在
   // 父组件每次重渲染（例如输入框每敲一个字）时重新执行，把焦点抢回弹窗
   const onCloseRef = useRef(onClose);
@@ -161,11 +164,11 @@ export function Modal({ open, onClose, title, children, footer, size = "md" }: {
   }, [open]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-labelledby={title ? titleId : undefined}>
       <div className="absolute inset-0 bg-ink/30 backdrop-blur-[2px]" onClick={onClose} />
       <div ref={dialogRef} tabIndex={-1} className={cn("relative z-10 flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-white shadow-lift outline-none animate-fade-up sm:m-4 sm:rounded-3xl", size === "lg" ? "sm:max-w-2xl" : "sm:max-w-lg")}>
         <div className="flex items-center justify-between px-5 pt-4 pb-2 sm:px-6">
-          <div className="text-base font-semibold">{title}</div>
+          <div id={title ? titleId : undefined} className="text-base font-semibold">{title}</div>
           <button onClick={onClose} aria-label="关闭" className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100">
             <X className="h-5 w-5" />
           </button>

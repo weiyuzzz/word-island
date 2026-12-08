@@ -145,6 +145,8 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
   const previewWords = useMemo(() => preview?.items.map((it) => it.word) ?? [], [preview]);
   const excludeDeckId = target === "new" ? null : Number(target);
   const [crossDup, setCrossDup] = useState<{ count: number; names: string[] } | null>(null);
+  /** 跨词库查重请求序号（Issue #171 FE-3）：慢回包只认最新一次，旧响应直接丢弃；与 .apkg 的 apkgSeqRef 同款模式 */
+  const crossSeqRef = useRef(0);
 
   // 导入前预览：当前文本里的单词是否已在其他词库出现（排除导入目标词库）
   const checkCross = useCallback(async () => {
@@ -152,17 +154,25 @@ export function ImportDialog({ open, onClose, decks, defaultDeckId, aiEnabled, o
       setCrossDup(null);
       return;
     }
+    const seq = ++crossSeqRef.current;
     const res = await checkCrossDeckDuplicatesAction(previewWords, excludeDeckId);
+    if (seq !== crossSeqRef.current) return;
     if (!res.ok) return;
     const names = [...new Set(res.data.map((d) => d.deckName))];
     setCrossDup({ count: res.data.length, names });
   }, [previewWords, excludeDeckId]);
 
   useEffect(() => {
-    // 外部数据（跨词库查重）依赖变化时重新拉取；checkCross 内先同步清空避免展示过期结果
+    // 外部数据（跨词库查重）依赖变化时重新拉取；输入变化即先同步清空旧结果，
+    // 300ms 防抖（与 vocab-manager 搜索防抖同款）后再发请求，避免每敲一键一次服务端请求
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void checkCross();
-  }, [checkCross]);
+    setCrossDup(null);
+    if (previewWords.length === 0) return;
+    const t = setTimeout(() => {
+      void checkCross();
+    }, 300);
+    return () => clearTimeout(t);
+  }, [previewWords, checkCross]);
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;

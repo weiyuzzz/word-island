@@ -177,7 +177,7 @@ export function GardenView({ initial }: { initial?: GardenData }) {
             const active = filter === s;
             const count = s === "all" ? total : counts[s as GardenStage];
             return (
-              <button key={s} type="button" onClick={() => setFilter(s)} className={cn("inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-sm font-medium transition", active ? "border-leaf-400 bg-leaf-50 text-leaf-700" : "border-slate-200 bg-white text-slate-500 hover:border-leaf-200")}>
+              <button key={s} type="button" aria-pressed={active} onClick={() => setFilter(s)} className={cn("inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-sm font-medium transition", active ? "border-leaf-400 bg-leaf-50 text-leaf-700" : "border-slate-200 bg-white text-slate-500 hover:border-leaf-200")}>
                 {s === "all" ? <Sprout className="h-4 w-4" /> : s === "seed" ? <Sprout className="h-4 w-4" /> : s === "sprout" ? <Sprout className="h-4 w-4" /> : s === "sapling" ? <TreeDeciduous className="h-4 w-4" /> : s === "tree" ? <Trees className="h-4 w-4" /> : <Flower2 className="h-4 w-4" />}
                 {s === "all" ? "全部" : STAGE_META[s].label}
                 <span className="rounded-full bg-slate-100 px-1.5 text-xs text-slate-500">{count}</span>

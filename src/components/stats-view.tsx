@@ -107,8 +107,10 @@ function WeakWords({ words, totalWords }: { words: WeakWord[]; totalWords: numbe
       )}
       <Card className="divide-y divide-slate-100 p-2">
         {words.map((w) => (
-          <div key={w.id} className="flex items-center gap-3 px-2 py-2.5">
-            <div className="min-w-0 flex-1">
+          // Issue #171 FE-8：窄屏徽标换行到第二行——行容器 flex-wrap + 单词区 min-w-40，
+          // 空间不足时进度条/徽标换行，不再把单词区压到约 50px。
+          <div key={w.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2 py-2.5">
+            <div className="min-w-40 flex-1">
               <div className="flex items-center gap-2">
                 <span className="truncate text-sm font-semibold">{w.word}</span>
                 <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{STATUS_META[w.status].label}</span>

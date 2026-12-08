@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "../../ui";
 import { ImportDialog } from "../import-dialog";
-import { matchPastedWordsAction, importWordsAction, parseApkgAction } from "@/server/actions";
+import { matchPastedWordsAction, importWordsAction, parseApkgAction, checkCrossDeckDuplicatesAction } from "@/server/actions";
 
 // 只 mock 服务端 action 模块：组件其余依赖（ui、解析、工具函数）走真实实现。
 vi.mock("@/server/actions", () => ({
@@ -16,6 +16,7 @@ vi.mock("@/server/actions", () => ({
 const mockedMatch = vi.mocked(matchPastedWordsAction);
 const mockedImport = vi.mocked(importWordsAction);
 const mockedParseApkg = vi.mocked(parseApkgAction);
+const mockedCross = vi.mocked(checkCrossDeckDuplicatesAction);
 
 /** 粘贴 textarea 的 placeholder（Issue #107 要求不动，测试顺带锁定它）。 */
 const PASTE_PLACEHOLDER =
@@ -538,5 +539,99 @@ describe("ImportDialog Anki .apkg 导入（Issue #140）", () => {
     });
     expect(screen.getByText("例句不能与词或释义选同一个字段。")).not.toBeNull();
     expect((screen.getByRole("button", { name: /确认并预览/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("ImportDialog 跨词库查重防抖 + 序号守卫（Issue #171 FE-3）", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+
+  /** CSV 文本输入框：placeholder 即 CSV_TEMPLATE，取第一行表头 + 一行数据。 */
+  function typeCsv(value: string) {
+    const textarea = screen.getByPlaceholderText(/word,phonetic,pos,meaning/) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value } });
+    return textarea;
+  }
+
+  const oneWord = "word,phonetic,pos,meaning,example,translation,difficulty\napple,,,苹果,,,2";
+  const twoWords = "word,phonetic,pos,meaning,example,translation,difficulty\napple,,,苹果,,,2\nbanana,,,香蕉,,,2";
+
+  it("连续敲键 300ms 内不发请求，停下 300ms 后只发一次", async () => {
+    mockedCross.mockResolvedValue({ ok: true, data: [] } as never);
+    renderDialog();
+    typeCsv(oneWord);
+    // 300ms 内：一次都不发
+    await act(async () => {
+      vi.advanceTimersByTime(299);
+    });
+    expect(mockedCross).toHaveBeenCalledTimes(0);
+    // 再敲一键（加一个词），防抖计时重置
+    typeCsv(twoWords);
+    await act(async () => {
+      vi.advanceTimersByTime(299);
+    });
+    expect(mockedCross).toHaveBeenCalledTimes(0);
+    // 停下满 300ms：只发一次，且是最新输入的两个词
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(mockedCross).toHaveBeenCalledTimes(1);
+    expect(mockedCross.mock.calls[0]![0]).toEqual(["apple", "banana"]);
+  });
+
+  it("慢回包被序号守卫丢弃：只显示最新一次输入的查重结果", async () => {
+    let resolveFirst!: (v: unknown) => void;
+    const first = new Promise((resolve) => {
+      resolveFirst = resolve;
+    });
+    mockedCross
+      .mockReturnValueOnce(first as never)
+      .mockResolvedValueOnce({ ok: true, data: [{ word: "banana", deckId: 2, deckName: "词库B" }] } as never);
+    renderDialog();
+    typeCsv(oneWord);
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(mockedCross).toHaveBeenCalledTimes(1);
+    // 第二次输入触发第二次请求（先 resolve 掉旧的定时器外的新请求）
+    typeCsv(twoWords);
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(mockedCross).toHaveBeenCalledTimes(2);
+    // 新请求先回：显示词库B
+    await act(async () => {});
+    expect(screen.getByText(/词库B/)).not.toBeNull();
+    // 旧请求后回：必须被丢弃，仍显示词库B，不出现词库A
+    await act(async () => {
+      resolveFirst({ ok: true, data: [{ word: "apple", deckId: 3, deckName: "词库A" }] });
+    });
+    expect(screen.getByText(/词库B/)).not.toBeNull();
+    expect(screen.queryByText(/词库A/)).toBeNull();
+  });
+});
+
+describe("Modal 无障碍名称（Issue #171 FE-6）", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("dialog 有 aria-labelledby，指向标题为“导入单词”的节点", () => {
+    renderDialog();
+    const dialog = screen.getByRole("dialog");
+    const labelledBy = dialog.getAttribute("aria-labelledby");
+    expect(labelledBy).not.toBeNull();
+    expect(document.getElementById(labelledBy!)?.textContent).toBe("导入单词");
   });
 });

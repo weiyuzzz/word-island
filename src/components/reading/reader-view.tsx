@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, Eraser, Highlighter, NotebookPen, Plus, Sparkles, Volume2, X } from "lucide-react";
 import { Button, FamiliarityTag, Modal, Pill, SpeakButton, speak, useToast } from "@/components/ui";
+import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 import { ExampleSentences } from "@/components/vocab/example-sentences";
 import { cn, normalizeWord } from "@/lib/utils";
 import { parseMeaning } from "@/lib/vocab/parse-meaning";
@@ -39,6 +40,7 @@ const FLUSH_RETRY_DELAY_MS = 3000;
 export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView; aiEnabled: boolean; book?: BookChapterView["book"] }) {
   const router = useRouter();
   const toast = useToast();
+  const confirm = useConfirm();
   const { article } = initial;
 
   const [highlights, setHighlights] = useState<Hl[]>(initial.highlights);
@@ -406,7 +408,18 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
     setNoteEditor((cur) => (cur ? { ...cur, aiLoading: false, ai: res.ok ? res.data : `解析失败：${res.error}` } : cur));
   };
 
-  const removeNote = async (id: number) => {
+  /** Issue #171 FE-5：笔记查看弹窗里的删除先确认，再调服务端删除 */
+  const removeNote = (id: number) => {
+    confirm.confirm({
+      title: "删除这条笔记？",
+      description: "删除后无法恢复。",
+      confirmLabel: "删除",
+      variant: "danger",
+      onConfirm: () => void doRemoveNote(id),
+    });
+  };
+
+  const doRemoveNote = async (id: number) => {
     const res = book ? await deleteBookNoteAction(id) : await deleteNoteAction(id);
     if (res.ok) {
       setNotes((prev) => prev.filter((n) => n.id !== id));
@@ -825,6 +838,7 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
           </div>
         </div>
       </Modal>
+      <ConfirmDialog state={confirm.state} onClose={confirm.close} />
     </div>
   );
 }

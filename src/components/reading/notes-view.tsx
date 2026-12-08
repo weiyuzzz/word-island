@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ArrowUpRight, Brain, ChevronDown, NotebookPen, Sparkles, Trash2 } from "lucide-react";
 import { Button, Card, EmptyState, Pill, useToast } from "@/components/ui";
+import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 import { cn } from "@/lib/utils";
 import { NOTE_TYPE_LABEL, type NoteType } from "@/lib/reading/text";
 import { deleteNoteAction, noteFamiliarityAction } from "@/server/actions";
@@ -34,6 +35,7 @@ const FAM_LABEL: Record<string, string> = { forgotten: "遗忘", unmarked: "未�
 export function NotesView({ initial }: { initial: NotesLibrary }) {
   const router = useRouter();
   const toast = useToast();
+  const confirm = useConfirm();
   const [groups, setGroups] = useState(initial.groups);
   const [fam, setFam] = useState<string>("all");
   const [type, setType] = useState<string>("all");
@@ -57,16 +59,27 @@ export function NotesView({ initial }: { initial: NotesLibrary }) {
     router.refresh();
   };
 
-  const remove = async (g: (typeof groups)[number]) => {
-    let ok = true;
-    for (const id of g.ids) {
-      const res = await deleteNoteAction(id);
-      if (!res.ok) ok = false;
-    }
+  /** Issue #171 FE-5：删除先确认（文案注明含几处复现），多处复现并行删除 */
+  const remove = (g: (typeof groups)[number]) => {
+    const count = g.occurrences.length;
+    confirm.confirm({
+      title: "删除这条笔记？",
+      description: count > 1 ? `该笔记在 ${count} 处出现，删除后全部移除，且无法恢复。` : "删除后无法恢复。",
+      confirmLabel: "删除",
+      variant: "danger",
+      onConfirm: () => void doRemove(g),
+    });
+  };
+
+  const doRemove = async (g: (typeof groups)[number]) => {
+    const results = await Promise.all(g.ids.map((id) => deleteNoteAction(id)));
+    const ok = results.every((r) => r.ok);
     if (ok) {
       setGroups((prev) => prev.filter((x) => x.key !== g.key));
       toast({ kind: "success", title: `已删除${g.occurrences.length > 1 ? `（含 ${g.occurrences.length} 处）` : ""}` });
       router.refresh();
+    } else {
+      toast({ kind: "error", title: "删除失败", description: "部分笔记未能删除，请重试" });
     }
   };
 
@@ -119,6 +132,7 @@ export function NotesView({ initial }: { initial: NotesLibrary }) {
           {FAM_TABS.map((t) => (
             <button
               key={t.key}
+              aria-pressed={fam === t.key}
               onClick={() => setFam(t.key)}
               className={cn("rounded-full px-3 py-1.5 text-xs font-medium transition", fam === t.key ? "bg-ink text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200")}
             >
@@ -130,6 +144,7 @@ export function NotesView({ initial }: { initial: NotesLibrary }) {
           {TYPE_TABS.map((t) => (
             <button
               key={t}
+              aria-pressed={type === t}
               onClick={() => setType(t)}
               className={cn("rounded-full px-3 py-1.5 text-xs font-medium transition", type === t ? "bg-ocean-500 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200")}
             >
@@ -199,6 +214,7 @@ export function NotesView({ initial }: { initial: NotesLibrary }) {
                       {(["familiar", "ok", "forgotten"] as const).map((f) => (
                         <button
                           key={f}
+                          aria-pressed={g.familiarity === f}
                           onClick={() => void mark(g, f)}
                           title={`标记为${FAM_LABEL[f]}`}
                           className={cn(
@@ -243,6 +259,7 @@ export function NotesView({ initial }: { initial: NotesLibrary }) {
           )}
         </div>
       )}
+      <ConfirmDialog state={confirm.state} onClose={confirm.close} />
     </div>
   );
 }

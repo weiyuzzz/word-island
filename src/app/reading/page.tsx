@@ -3,7 +3,7 @@ import { BookshelfView } from "@/components/reading/bookshelf-view";
 import { ReadingTabs, type ReadingTab } from "@/components/reading/reading-tabs";
 import { ReadingTodayView } from "@/components/reading/reading-today";
 import { listBooks } from "@/server/books";
-import { getReadingToday } from "@/server/reading";
+import { getReadingToday, READING_REWARD } from "@/server/reading";
 import { listUserArticles } from "@/server/user-articles";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
 
 async function ArticlesTab() {
   const initial = await getReadingToday();
-  return <ReadingTodayView initial={initial} />;
+  return <ReadingTodayView initial={initial} rewardCoins={READING_REWARD.coins} />;
 }
 
 async function BookshelfTab() {

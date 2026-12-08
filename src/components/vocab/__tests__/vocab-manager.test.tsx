@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeckSummary, WordView } from "@/lib/types";
 import { ToastProvider } from "../../ui";
@@ -129,5 +129,35 @@ describe("VocabManager 释义分行（Issue #160）", () => {
     expect(container.textContent).toContain("n.");
     expect(container.textContent).toContain("v.");
     expect(container.textContent).toContain("学习；研究");
+  });
+});
+
+describe("VocabManager 状态筛选 aria-pressed（Issue #171 FE-6）", () => {
+  beforeEach(() => {
+    // 本文件其他 describe 不做 cleanup：先清掉前面测试残留的挂载，避免同名按钮重名。
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("状态筛选：当前选中项 aria-pressed=true，其余 false；切换后跟随；错词开关同理", async () => {
+    mockedGetWords.mockResolvedValue({ ok: true, data: { items: [word(1, 1, "apple")], total: 1 } } as never);
+    render(
+      <ToastProvider>
+        <VocabManager initialDecks={[deck(1, "词库A")]} initialDeckId={1} initialAudioStats={{ total: 0, cached: 0 }} aiEnabled={false} />
+      </ToastProvider>,
+    );
+    await act(async () => {});
+    const all = screen.getByRole("button", { name: "全部" });
+    const learning = screen.getByRole("button", { name: "学习中" });
+    expect(all.getAttribute("aria-pressed")).toBe("true");
+    expect(learning.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(learning);
+    expect(learning.getAttribute("aria-pressed")).toBe("true");
+    expect(all.getAttribute("aria-pressed")).toBe("false");
+
+    const wrongOnly = screen.getByRole("button", { name: /错词/ });
+    expect(wrongOnly.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(wrongOnly);
+    expect(wrongOnly.getAttribute("aria-pressed")).toBe("true");
   });
 });

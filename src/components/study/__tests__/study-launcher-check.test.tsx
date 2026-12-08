@@ -166,3 +166,45 @@ describe("Issue #202 补充：两步左右并排、卡片单列", () => {
     }
   });
 });
+
+describe("StudyLauncher 两步卡片 aria-pressed（Issue #171 FE-6）", () => {
+  it("范围/题型卡片：当前选中项 aria-pressed=true，其余 false；切换后跟随", () => {
+    renderLauncher();
+    // 初始 kind=mixed：范围“混合练习”与题型“混合题型”选中
+    const mixedScope = screen.getByRole("button", { name: /混合练习/ });
+    const reviewScope = screen.getByRole("button", { name: /只复习/ });
+    expect(mixedScope.getAttribute("aria-pressed")).toBe("true");
+    expect(reviewScope.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(reviewScope);
+    expect(reviewScope.getAttribute("aria-pressed")).toBe("true");
+    expect(mixedScope.getAttribute("aria-pressed")).toBe("false");
+
+    const mixedFormat = screen.getByRole("button", { name: /混合题型/ });
+    const dictationFormat = screen.getByRole("button", { name: /全部听写/ });
+    expect(mixedFormat.getAttribute("aria-pressed")).toBe("true");
+    expect(dictationFormat.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(dictationFormat);
+    expect(dictationFormat.getAttribute("aria-pressed")).toBe("true");
+    expect(mixedFormat.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("词库与题数选择：当前选中项 aria-pressed=true，其余 false；切换后跟随（非 weak 范围才展示这两组）", () => {
+    renderLauncher();
+    // 默认 scope=mixed（非 weak）：词库选择与题数选择均展示
+    const allDecks = screen.getByRole("button", { name: "全部词库" });
+    const testDeck = screen.getByRole("button", { name: /测试词库/ });
+    expect(allDecks.getAttribute("aria-pressed")).toBe("true");
+    expect(testDeck.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(testDeck);
+    expect(testDeck.getAttribute("aria-pressed")).toBe("true");
+    expect(allDecks.getAttribute("aria-pressed")).toBe("false");
+
+    const size10 = screen.getByRole("button", { name: "10" });
+    const size30 = screen.getByRole("button", { name: "30" });
+    expect(size10.getAttribute("aria-pressed")).toBe("true");
+    expect(size30.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(size30);
+    expect(size30.getAttribute("aria-pressed")).toBe("true");
+    expect(size10.getAttribute("aria-pressed")).toBe("false");
+  });
+});
