@@ -51,4 +51,14 @@ describe("userId 索引补齐（Issue #25）", () => {
       expect(byTable.get(t) ?? [], `${t} 缺少索引 ${idx}`).toContain(idx);
     }
   });
+
+  it("word_progress 有 (user_id, next_review_at) 复合索引（Issue #174 N2）", async () => {
+    const rows = await db.execute<{ indexdef: string }>(
+      sql`select indexdef from pg_indexes where schemaname = 'public' and tablename = 'word_progress' and indexname = 'word_progress_user_next_review_idx'`,
+    );
+    expect(rows.rows.length).toBe(1);
+    // 列顺序即查询顺序：先 user_id 过滤，再 next_review_at 范围 + 排序
+    expect(rows.rows[0].indexdef).toContain("user_id");
+    expect(rows.rows[0].indexdef).toContain("next_review_at");
+  });
 });

@@ -238,7 +238,7 @@ describe("ECDICT 词典表（Issue #96）", () => {
       sql`select count(*)::int as n from drizzle.__drizzle_migrations`,
     );
     // 0000–0006（#96 的 0006 在内）+ #98 新增的 0007（熟悉标志 known）+ #25 新增的 0008（userId 索引）+ #137 新增的 0009（AI 例句缓存表）+ #115 新增的 0010（应用令牌与采集箱）+ #126 新增的 0011（书籍模型 5 张表）+ #125 新增的 0012（用户导入文章 owner_id / source_url）+ #128 新增的 0013（系统书推荐标志）+ #128 新增的 0014（系统书同名唯一索引）+ #173 新增的 0015（sessions userId / expiresAt 索引）；以后新增迁移时同步改这里
-    expect(migs.rows[0]?.n).toBe(16);
+    expect(migs.rows[0]?.n).toBe(17);
   });
 
   it("lookupWord 归一化 ECDICT 百分比 pos（Issue #143）", async () => {

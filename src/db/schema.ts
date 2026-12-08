@@ -222,6 +222,10 @@ export const wordProgress = pgTable(
     index("word_progress_next_review_idx").on(t.nextReviewAt),
     // Issue #25：按 userId 查用户进度走索引
     index("word_progress_user_idx").on(t.userId),
+    // Issue #174 N2：待复习队列按 (user_id, next_review_at) 查 + 排序
+    // （createSession 的 due 查询：user 维度经 words join 限定，word_progress
+    // 侧按 next_review_at <= now 过滤并 order by next_review_at）
+    index("word_progress_user_next_review_idx").on(t.userId, t.nextReviewAt),
   ],
 );
 
