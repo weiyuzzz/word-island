@@ -14,6 +14,22 @@ export async function hasAudio(wordKey: string, accent: Accent = "us"): Promise<
   return Boolean(row);
 }
 
+/** Issue #172：入库前校验上游响应确为音频，否则拒存。纵深防御，两项同时满足才入库：
+ * - Content-Type：响应头存在时必须以 audio/ 开头（大小写不敏感，去 `;` 后参数）；
+ *   缺失时以魔数为准（不上游头不可信时仍不放行 HTML 体）。
+ * - 魔数：MP3（`ID3` 标签或 MPEG 帧同步 `0xFF` + 第二字节高 3 位为 1）或
+ *   MP4（偏移 4 处 `ftyp`）。
+ * 任一不符返回 false，不写库；route 已有 502 路径，无需改 route。 */
+function isAudioPayload(contentType: string | null, buf: Buffer): boolean {
+  if (contentType !== null) {
+    const mediaType = contentType.split(";")[0]?.trim().toLowerCase();
+    if (!mediaType?.startsWith("audio/")) return false;
+  }
+  const isMp3 = buf.subarray(0, 3).toString("ascii") === "ID3" || (buf[0] === 0xff && ((buf[1] ?? 0) & 0xe0) === 0xe0);
+  const isMp4 = buf.length >= 8 && buf.subarray(4, 8).toString("ascii") === "ftyp";
+  return isMp3 || isMp4;
+}
+
 /** 从有道拉取单个单词发音并写入缓存；失败返回 null */
 export async function fetchAndStoreAudio(wordKey: string, accent: Accent = "us"): Promise<boolean> {
   try {
@@ -24,9 +40,11 @@ export async function fetchAndStoreAudio(wordKey: string, accent: Accent = "us")
     if (!res.ok || !res.body) return false;
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length < 512) return false; // 明显不是有效音频
+    const contentType = res.headers.get("content-type");
+    if (!isAudioPayload(contentType, buf)) return false; // Issue #172：非音频上游响应不入库
     await db
       .insert(wordAudio)
-      .values({ wordKey, accent, audio: buf, contentType: res.headers.get("content-type") ?? "audio/mpeg" })
+      .values({ wordKey, accent, audio: buf, contentType: contentType ?? "audio/mpeg" })
       .onConflictDoNothing();
     return true;
   } catch {
