@@ -56,8 +56,10 @@ export async function buyItemAction(itemKey: string) {
 }
 
 // ---------- 词汇花园 ----------
-export async function getGardenAction(filter?: string) {
-  const parsed = gameSchemas.getGarden.safeParse(filter ?? "all");
-  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
-  return run(() => getGarden(parsed.data));
+export async function getGardenAction(filter?: string, opts?: { limit?: number; offset?: number; q?: string }) {
+  const parsedFilter = gameSchemas.getGarden.safeParse(filter ?? "all");
+  if (!parsedFilter.success) return { ok: false, error: sanitizeError(parsedFilter.error) } as ActionResult<never>;
+  const parsedOpts = gameSchemas.getGardenPage.safeParse(opts ?? {});
+  if (!parsedOpts.success) return { ok: false, error: sanitizeError(parsedOpts.error) } as ActionResult<never>;
+  return run(() => getGarden(parsedFilter.data, parsedOpts.data));
 }

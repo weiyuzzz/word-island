@@ -350,6 +350,56 @@ async function expeditionView(executor: DbExecutor, run: ExplorationRow, events:
 
 // ---------- 对外接口 ----------
 
+/**
+ * 区域解锁文案（纯函数，getMapState 与 checkRegionUnlocked 共用同一口径）：
+ * 顺序为等级 → 已学词数 → 道具，只取第一个不满足的条件。
+ * learned/hasItem 传 null 表示“该项尚未查询”，视为满足——checkRegionUnlocked
+ * 按需逐项查询时用它先做已查部分的判断，避免为文案多查一次。
+ */
+function regionUnlockText(region: RegionDef, level: number, learned: number | null, hasItem: ((key: string) => boolean) | null): string {
+  const u = region.unlock;
+  if (u.level && level < u.level) return `达到 Lv.${u.level} 解锁（当前 Lv.${level}）`;
+  if (u.learned && learned !== null && learned < u.learned) return `学习 ${u.learned} 个单词解锁（当前 ${learned}）`;
+  if (u.item && hasItem && !hasItem(u.item)) return `需要道具「${getItemDef(u.item)?.name ?? u.item}」`;
+  return "";
+}
+
+/**
+ * 轻量解锁检查（#169 C-9）：startExploration 只需要知道区域是否解锁，不需要
+ * getMapState() 的全部内容（进行中远征 + 事件词表 + 任务视图约 10 次查询）。
+ * 按解锁条件的顺序逐项检查，只查实际需要的项：等级（玩家行）→ 已学词数 →
+ * 指定道具持有；任一不满足即返回，不再往下查。
+ */
+export async function checkRegionUnlocked(regionKey: string, uid: number): Promise<{ unlocked: boolean; unlockText: string }> {
+  const region = getRegion(regionKey);
+  if (!region) throw new Error("区域不存在");
+  const u = region.unlock;
+  const player = await getPlayer(db, uid);
+  const level = levelFromXp(player.xp).level;
+  let text = regionUnlockText(region, level, null, null);
+  if (text) return { unlocked: false, unlockText: text };
+  let learned: number | null = null;
+  if (u.learned) {
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(wordProgress)
+      .where(and(eq(wordProgress.userId, uid), ne(wordProgress.status, "new")));
+    learned = row?.count ?? 0;
+    text = regionUnlockText(region, level, learned, null);
+    if (text) return { unlocked: false, unlockText: text };
+  }
+  if (u.item) {
+    const [row] = await db
+      .select({ key: inventory.itemKey })
+      .from(inventory)
+      .where(and(eq(inventory.userId, uid), eq(inventory.itemKey, u.item)))
+      .limit(1);
+    text = regionUnlockText(region, level, learned, (k) => k === u.item && Boolean(row));
+    if (text) return { unlocked: false, unlockText: text };
+  }
+  return { unlocked: true, unlockText: "" };
+}
+
 export async function getMapState(): Promise<MapState> {
   const uid = await currentUserId();
   const player = await getPlayer(db, uid);
@@ -362,11 +412,7 @@ export async function getMapState(): Promise<MapState> {
   const progressMap = new Map(progressRows.map((p) => [p.regionKey, p]));
 
   const regions: RegionState[] = REGIONS.map((region) => {
-    const u = region.unlock;
-    let unlockText = "";
-    if (u.level && level < u.level) unlockText = `达到 Lv.${u.level} 解锁（当前 Lv.${level}）`;
-    else if (u.learned && learned < u.learned) unlockText = `学习 ${u.learned} 个单词解锁（当前 ${learned}）`;
-    else if (u.item && !owned.has(u.item)) unlockText = `需要道具「${getItemDef(u.item)?.name ?? u.item}」`;
+    const unlockText = regionUnlockText(region, level, learned, (k) => owned.has(k));
     const p = progressMap.get(region.key);
     return {
       region,
@@ -407,10 +453,9 @@ export async function startExploration(regionKey: string, useTea = false): Promi
   const uid = await currentUserId();
   const region = getRegion(regionKey);
   if (!region) throw new Error("区域不存在");
-  const player = await getPlayer(db, uid);
-  const state = await getMapState();
-  const regionState = state.regions.find((r) => r.region.key === regionKey);
-  if (!regionState?.unlocked) throw new Error(regionState?.unlockText || "该区域尚未解锁");
+  // #169 C-9：只查解锁状态，不跑全量 getMapState()（约 10 次查询只为取 unlocked）
+  const { unlocked, unlockText } = await checkRegionUnlocked(regionKey, uid);
+  if (!unlocked) throw new Error(unlockText || "该区域尚未解锁");
 
   // #6：扣茶、生成事件、插远征与事件必须在同一事务内。生成失败（词池 <4、
   // loadPool/buildChallenge/insert 任一失败）时事务回滚，茶不扣、无远征产生。

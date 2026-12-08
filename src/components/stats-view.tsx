@@ -151,7 +151,8 @@ function KnownWords({ words }: { words: KnownWord[] }) {
   };
   return (
     <section>
-      <SectionTitle>熟悉的词（不再复习）</SectionTitle>
+      {/* #169 C-7：服务端不再截断 100，标题显示总数，列表即全部熟悉词 */}
+      <SectionTitle>熟悉的词（不再复习） · 共 {words.length} 个</SectionTitle>
       <Card className="divide-y divide-slate-100 p-2">
         {words.map((w) => (
           <div key={w.id} className="flex items-center gap-3 px-2 py-2.5">
