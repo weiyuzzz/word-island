@@ -54,7 +54,7 @@ const DECKS: DeckSummary[] = [
 function renderLauncher() {
   return render(
     <ToastProvider>
-      <StudyLauncher decks={DECKS} initialDeckId={null} initialKind="mixed" totals={{ due: 713, fresh: 1096, wrong: 249 }} />
+      <StudyLauncher decks={DECKS} initialDeckId={null} initialKind="mixed" totals={{ due: 713, fresh: 1096, wrong: 249, weakEligible: 3 }} />
     </ToastProvider>,
   );
 }
@@ -97,7 +97,7 @@ describe("Issue #202 scope 卡片 ✓ 徽标不盖数量文字", () => {
       { title: "只复习", pills: ["713"] },
       { title: "只学新词", pills: ["1096"] },
       { title: "错题复习", pills: ["249 错题 · 不计统计"] },
-      { title: "薄弱词复习", pills: ["Top 12 · 计入统计"] },
+      { title: "薄弱词复习", pills: ["3 个 · 计入统计"] },
     ];
 
     // 初始选中混合练习：它的徽标可见，其余四张以 opacity-0 占位

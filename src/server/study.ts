@@ -615,7 +615,15 @@ export async function finishSession(sessionId: number): Promise<SessionSummary> 
   });
 }
 
-export async function countDue(deckId: number | null = null): Promise<{ due: number; fresh: number; wrong: number }> {
+/**
+ * 待复习 / 新词 / 错题计数。
+ * Issue #170：增加 weakEligible——统计页 Top 12 去掉攻克休整词后的可复习数，
+ * 与 createSession kind=weak 实际开出的题数同一口径（同一查询 getWeakWords、
+ * 同一过滤 isConqueredResting），启动器显示的薄弱词数与实际开局一致。
+ * weak 是全词库 Top 12（createSession 建 weak 会话时忽略 deckId），
+ * 所以 weakEligible 始终是全库计数，不随 deckId 参数变化。
+ */
+export async function countDue(deckId: number | null = null): Promise<{ due: number; fresh: number; wrong: number; weakEligible: number }> {
   await ensureSeeded();
   const uid = await currentUserId();
   const now = new Date();
@@ -636,7 +644,9 @@ export async function countDue(deckId: number | null = null): Promise<{ due: num
     .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
     // 错题计数与抽样同一口径（Issue #153）：攻克休整期的词不计入
     .where(and(deckFilter, eq(wordProgress.known, false), gt(wordProgress.wrongCount, 0), wrongPoolCondition(now)));
-  return { due: dueRow?.count ?? 0, fresh: freshRow?.count ?? 0, wrong: wrongRow?.count ?? 0 };
+  const weakWords = await getWeakWords(uid);
+  const weakEligible = weakWords.filter((w) => !isConqueredResting(w.conquered, w.nextReviewAt, now)).length;
+  return { due: dueRow?.count ?? 0, fresh: freshRow?.count ?? 0, wrong: wrongRow?.count ?? 0, weakEligible };
 }
 
 export type { QuizMode };
