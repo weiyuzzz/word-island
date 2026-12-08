@@ -136,7 +136,7 @@ describe("迁移 0004 去重清理（Issue #159）", () => {
     resetMigrationsFlagForTest();
     await runMigrations();
 
-    expect(await migrationCount()).toBe(16);
+    expect(await migrationCount()).toBe(17);
     expect(await uniqueIndexExists("explorations_user_active_idx")).toBe(true);
     expect(await uniqueIndexExists("island_raids_user_day_idx")).toBe(true);
 
@@ -180,7 +180,7 @@ describe("迁移 0004 去重清理（Issue #159）", () => {
     // 幂等：再跑一次迁移，全部跳过，行数不变。
     resetMigrationsFlagForTest();
     await runMigrations();
-    expect(await migrationCount()).toBe(16);
+    expect(await migrationCount()).toBe(17);
     const active1001Again = await rows<{ id: number }>(
       sql`SELECT "id" FROM "explorations" WHERE "user_id" = 1001 AND "status" = 'active'`,
     );
@@ -196,7 +196,7 @@ describe("迁移 0004 去重清理（Issue #159）", () => {
     resetMigrationsFlagForTest();
     await runMigrations();
 
-    expect(await migrationCount()).toBe(16);
+    expect(await migrationCount()).toBe(17);
     expect(await uniqueIndexExists("explorations_user_active_idx")).toBe(true);
     expect(await uniqueIndexExists("island_raids_user_day_idx")).toBe(true);
     const active = await rows<{ id: number }>(
@@ -213,7 +213,7 @@ describe("迁移 0004 去重清理（Issue #159）", () => {
     await emptyDb();
     resetMigrationsFlagForTest();
     await runMigrations();
-    expect(await migrationCount()).toBe(16);
+    expect(await migrationCount()).toBe(17);
 
     // 模拟“旧版 0004 文件”的 hash：把记录改成假值。
     const when0004 = JOURNAL.entries[4].when;
@@ -223,7 +223,7 @@ describe("迁移 0004 去重清理（Issue #159）", () => {
     resetMigrationsFlagForTest();
     await runMigrations();
 
-    expect(await migrationCount()).toBe(16);
+    expect(await migrationCount()).toBe(17);
     const kept = await rows<{ hash: string }>(
       sql`SELECT hash FROM drizzle.__drizzle_migrations WHERE created_at = ${when0004}`,
     );
