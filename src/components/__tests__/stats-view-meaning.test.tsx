@@ -114,3 +114,38 @@ describe("StatsView 薄弱词释义（Issue #160）", () => {
     }
   });
 });
+
+describe("StatsView 薄弱词行窄屏换行（Issue #171 FE-8）", () => {
+  it("行容器 flex-wrap + 单词区 min-w-40，两个徽标同时出现也不挤压单词", () => {
+    const crowded: StatsData = {
+      ...data,
+      weakWords: [
+        {
+          id: 3,
+          word: "discrimination",
+          meaning: "n. 歧视；辨别",
+          status: "learning",
+          proficiency: 10,
+          wrongCount: 2,
+          correctCount: 3,
+          conquered: true,
+          // 休整中：同时出现“已攻克 · N 天后复查”与“错 N”两个徽标
+          nextReviewAt: new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString(),
+        },
+      ],
+    };
+    const { container } = render(
+      <ToastProvider>
+        <StatsView data={crowded} />
+      </ToastProvider>,
+    );
+    expect(screen.getByText("discrimination")).toBeTruthy();
+    expect(screen.getByText(/已攻克/)).toBeTruthy();
+    expect(screen.getByText("错 2")).toBeTruthy();
+    // 行容器允许换行，单词区有最小宽度兜底
+    const wordCell = screen.getByText("discrimination").closest(".min-w-40") as HTMLElement;
+    expect(wordCell).not.toBeNull();
+    const row = wordCell.parentElement as HTMLElement;
+    expect(row.className).toContain("flex-wrap");
+  });
+});

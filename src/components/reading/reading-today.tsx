@@ -12,11 +12,6 @@ import type { ReadingToday } from "@/server/reading";
 /** 书屿 · 今日三槽位推送视图 */
 
 const SLOT_ICON = { deep: Sparkles, broad: BookOpenText, news: Newspaper } as const;
-const SLOT_DESC: Record<string, string> = {
-  deep: "与你正在学的单词高度相关",
-  broad: "难度匹配你的阅读水平",
-  news: "今日热点，不参考学习进度",
-};
 
 const STATUS_LABEL: Record<string, string> = { unread: "未读", reading: "在读", finished: "已读完", empty: "暂无" };
 
@@ -24,7 +19,13 @@ function levelStars(level: number) {
   return "●".repeat(level) + "○".repeat(Math.max(0, 5 - level));
 }
 
-export function ReadingTodayView({ initial }: { initial: ReadingToday }) {
+/**
+ * 书屿 · 今日三槽位推送视图
+ * @param rewardCoins 读完一篇的金币奖励（Issue #171 FE-7）：由服务端页从
+ * READING_REWARD.coins 传入，不在客户端硬编码；reading.ts 含 db 依赖，
+ * 不能直接 import 进客户端组件。
+ */
+export function ReadingTodayView({ initial, rewardCoins }: { initial: ReadingToday; rewardCoins: number }) {
   const router = useRouter();
   const toast = useToast();
   const [pending, startTransition] = useTransition();
@@ -49,7 +50,7 @@ export function ReadingTodayView({ initial }: { initial: ReadingToday }) {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight">书屿 · 每日三读</h1>
-          <p className="mt-1 text-sm text-slate-500">精读巩固学习词，泛读拓宽视野，热读追今日新闻。读完拿 {150} 金币。</p>
+          <p className="mt-1 text-sm text-slate-500">精读巩固学习词，泛读拓宽视野，热读追今日新闻。读完拿 {rewardCoins} 金币。</p>
         </div>
         <Link href="/notes" className="text-sm font-medium text-ocean-600 hover:underline">
           拾贝笔记 →
@@ -73,7 +74,6 @@ export function ReadingTodayView({ initial }: { initial: ReadingToday }) {
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ocean-600">
                       <Icon className="h-4 w-4" />
-                      {SLOT_DESC[d.slot] ? "" : ""}
                       {d.slot === "deep" ? "精读 · 学以致用" : d.slot === "broad" ? "泛读 · 拓展视野" : "热读 · 今日热点"}
                     </span>
                     <Pill tone={d.status === "finished" ? "leaf" : d.status === "reading" ? "sun" : "slate"}>{STATUS_LABEL[d.status]}</Pill>

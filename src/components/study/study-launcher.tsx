@@ -174,7 +174,7 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
               const active = scope === s.key;
               const disabled = (s.key === "review" && due === 0) || (s.key === "new" && fresh === 0) || (s.key === "wrong" && wrongCount === 0) || (s.key === "weak" && weakEligible === 0);
               return (
-                <button key={s.key} type="button" disabled={disabled} onClick={() => setScope(s.key)} className={cn("rounded-2xl border-2 p-4 text-left transition disabled:opacity-50", active ? (s.key === "wrong" ? "border-coral-400 bg-coral-50" : "border-ocean-500 bg-ocean-50") : "border-slate-200 bg-white hover:border-ocean-200")}>
+                <button key={s.key} type="button" disabled={disabled} aria-pressed={active} onClick={() => setScope(s.key)} className={cn("rounded-2xl border-2 p-4 text-left transition disabled:opacity-50", active ? (s.key === "wrong" ? "border-coral-400 bg-coral-50" : "border-ocean-500 bg-ocean-50") : "border-slate-200 bg-white hover:border-ocean-200")}>
                   <div className="flex items-center justify-between">
                     <s.icon className={cn("h-5 w-5", active ? (s.key === "wrong" ? "text-coral-500" : "text-ocean-600") : "text-slate-400")} />
                     <span className="flex items-center gap-2">
@@ -211,7 +211,7 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
             {FORMATS.map((f) => {
               const active = format === f.key;
               return (
-                <button key={f.key} type="button" onClick={() => setFormat(f.key)} className={cn("relative rounded-2xl border-2 p-4 text-left transition", active ? "border-ocean-500 bg-ocean-50" : "border-slate-200 bg-white hover:border-ocean-200")}>
+                <button key={f.key} type="button" aria-pressed={active} onClick={() => setFormat(f.key)} className={cn("relative rounded-2xl border-2 p-4 text-left transition", active ? "border-ocean-500 bg-ocean-50" : "border-slate-200 bg-white hover:border-ocean-200")}>
                   <div className="flex items-center gap-2">
                     <f.icon className={cn("h-5 w-5", active ? "text-ocean-600" : "text-slate-400")} />
                     <span className="text-sm font-semibold">{f.title}</span>
@@ -239,7 +239,7 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
         <section>
           <div className="mb-2 text-sm font-semibold text-slate-600">选择词库</div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => setDeckId(null)} className={cn("rounded-2xl border px-3.5 py-2 text-sm font-medium transition", deckId === null ? "border-ocean-500 bg-ocean-500 text-white" : "border-slate-200 bg-white hover:border-ocean-300")}>
+            <button type="button" aria-pressed={deckId === null} onClick={() => setDeckId(null)} className={cn("rounded-2xl border px-3.5 py-2 text-sm font-medium transition", deckId === null ? "border-ocean-500 bg-ocean-500 text-white" : "border-slate-200 bg-white hover:border-ocean-300")}>
               全部词库
             </button>
             {decks
@@ -247,7 +247,7 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
               .map((d) => {
                 const active = deckId === d.id;
                 return (
-                  <button key={d.id} type="button" onClick={() => setDeckId(d.id)} className={cn("inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-sm font-medium transition", active ? "border-ocean-500 bg-ocean-500 text-white" : "border-slate-200 bg-white hover:border-ocean-300")}>
+                  <button key={d.id} type="button" aria-pressed={active} onClick={() => setDeckId(d.id)} className={cn("inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-sm font-medium transition", active ? "border-ocean-500 bg-ocean-500 text-white" : "border-slate-200 bg-white hover:border-ocean-300")}>
                     {d.name}
                     <span className={cn("text-xs", active ? "text-white/80" : "text-slate-400")}>
                       {d.learned}/{d.total}
@@ -270,7 +270,7 @@ export function StudyLauncher({ decks, initialDeckId, initialKind, totals }: Pro
             <div className="mb-2 text-sm font-semibold text-slate-600">每组题数</div>
             <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl bg-white p-1 shadow-soft">
               {SESSION_SIZES.map((s) => (
-                <button key={s} type="button" onClick={() => { setSize(s); setCustomSize(""); }} className={cn("h-9 rounded-xl px-4 text-sm font-medium transition", size === s ? "bg-ocean-500 text-white" : "text-slate-500 hover:bg-slate-100")}>
+                <button key={s} type="button" aria-pressed={size === s} onClick={() => { setSize(s); setCustomSize(""); }} className={cn("h-9 rounded-xl px-4 text-sm font-medium transition", size === s ? "bg-ocean-500 text-white" : "text-slate-500 hover:bg-slate-100")}>
                   {s}
                 </button>
               ))}
