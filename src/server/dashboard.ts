@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { buildings, dailyStats, decks, players, wordProgress, words } from "@/db/schema";
-import { and, asc, desc, eq, gte, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, lte, ne, sql } from "drizzle-orm";
 import { LOGIN_REWARD, levelFromXp } from "@/lib/game/economy";
 import type { DashboardData, DailyStatPoint, KnownWord, StatsData, WeakWord, WordStatus } from "@/lib/types";
 import { dateKey, shiftDateKey, shortDateLabel } from "@/lib/utils";
@@ -122,9 +122,9 @@ function summarize(points: DailyStatPoint[]) {
 export { isConqueredResting } from "@/lib/utils";
 
 /**
- * 统计页薄弱词 Top 12（Issue #105 共享查询）：known=false、status != "new"，
- * 按 wrongCount DESC、proficiency ASC、id ASC（并列决胜键）取 12 个；不过滤
- * conquered / nextReviewAt，也不要求 wrongCount > 0。
+ * 统计页薄弱词 Top 12（Issue #105 共享查询；Issue #166 选 A 收紧过滤）：known=false、
+ * status 不为 "new" 且不为 "mastered"，且 wrongCount > 0；按 wrongCount DESC、
+ * proficiency ASC、id ASC（并列决胜键）取 12 个；不过滤 conquered / nextReviewAt。
  * 统计页与精确会话（study.ts kind=weak）共用此函数：同一查询、同一顺序；
  * 但两次调用是两次独立查询、无快照（Issue #168 D-3），“稳定”只在数据不变时
  * 成立——用户在统计页停留期间另一标签页答题或休整到期，都会让“一键复习”
@@ -146,7 +146,15 @@ export async function getWeakWords(uid: number): Promise<WeakWord[]> {
     })
     .from(words)
     .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(eq(words.userId, uid), eq(wordProgress.known, false), ne(wordProgress.status, "new")))
+    .where(
+      and(
+        eq(words.userId, uid),
+        eq(wordProgress.known, false),
+        ne(wordProgress.status, "new"),
+        ne(wordProgress.status, "mastered"),
+        gt(wordProgress.wrongCount, 0),
+      ),
+    )
     .orderBy(desc(wordProgress.wrongCount), asc(wordProgress.proficiency), asc(words.id))
     .limit(12);
   return weakRows.map((r) => ({

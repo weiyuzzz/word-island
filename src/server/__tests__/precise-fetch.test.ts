@@ -33,6 +33,7 @@ interface SeedDef {
   word: string;
   wrongCount: number;
   status: WordStatus;
+  proficiency?: number;
   known?: boolean;
   conquered?: boolean;
   nextReviewAt?: Date | null;
@@ -52,7 +53,7 @@ async function seedWords(userId: number, defs: SeedDef[]): Promise<Map<string, n
       userId,
       wordId: w.id,
       status: d.status,
-      proficiency: 50,
+      proficiency: d.proficiency ?? 50,
       streak: 3,
       correctCount: 5,
       wrongCount: d.wrongCount,
@@ -339,6 +340,61 @@ describe("Issue #105：精确取词模式", () => {
       const user = await createUserAccount("precise105nowords", "test123456");
       __setUserForTest(user.id);
       await expect(createSession({ deckId: null, kind: "weak", size: 10 })).rejects.toThrow("还没有薄弱词");
+    });
+  });
+
+  describe("Issue #166：Top 12 排除 mastered 与 wrongCount=0 的词（裁决 A）", () => {
+    let user166Id = 0;
+    let ids166 = new Map<string, number>();
+
+    beforeAll(async () => {
+      await resetDb();
+      await ensureSeeded();
+      const user = await createUserAccount("precise166", "test123456");
+      user166Id = user.id;
+      __setUserForTest(user.id);
+      ids166 = await seedWords(user.id, [
+        // D-1 原场景：已掌握、熟练度 100、历史错 8 次——旧过滤下 wrongCount 排第一，会永久占位
+        { word: "weak166mastered", wrongCount: 8, status: "mastered", proficiency: 100 },
+        // 被它压住的在学词：错 3 次、熟练度 20，旧过滤下排在 mastered 之后
+        { word: "weak166weak1", wrongCount: 3, status: "learning", proficiency: 20 },
+        // D-4 原场景：从未答错的在学词，旧过滤下词库小时会以“薄弱词”上榜
+        { word: "weak166zero", wrongCount: 0, status: "learning", proficiency: 10 },
+        { word: "weak166review", wrongCount: 6, status: "review", proficiency: 60 },
+        { word: "weak166a", wrongCount: 5, status: "learning" },
+        { word: "weak166b", wrongCount: 4, status: "learning" },
+        { word: "weak166c", wrongCount: 2, status: "learning" },
+      ]);
+    });
+
+    it("mastered 高错次词与 wrongCount=0 的词不进榜；正常薄弱词按 wrongCount DESC 进榜", async () => {
+      const weak = await getWeakWords(user166Id);
+      expect(weak.map((w) => w.word)).toEqual(["weak166review", "weak166a", "weak166b", "weak166weak1", "weak166c"]);
+      expect(weak.map((w) => w.word)).not.toContain("weak166mastered");
+      expect(weak.map((w) => w.word)).not.toContain("weak166zero");
+      expect(weak.every((w) => w.wrongCount > 0)).toBe(true);
+      // 统计页 getStats 用同一份查询：结果一致
+      const stats = await getStats();
+      expect(stats.weakWords.map((w) => w.word)).toEqual(["weak166review", "weak166a", "weak166b", "weak166weak1", "weak166c"]);
+      expect(ids166.get("weak166mastered")).toBeDefined();
+      expect(ids166.get("weak166zero")).toBeDefined();
+    });
+
+    it("精确会话同样排除这两类词，题目为剩余 5 个且顺序不变", async () => {
+      const session = await createSession({ deckId: null, kind: "weak", size: 10 });
+      expect(session.questions).toHaveLength(5);
+      expect(session.questions.map((q) => q.wordId)).toEqual(
+        ["weak166review", "weak166a", "weak166b", "weak166weak1", "weak166c"].map((w) => ids166.get(w)!),
+      );
+    });
+
+    it("弱听写会话同一套集合与顺序，全部题目为听写（评审可选建议 1）", async () => {
+      const session = await createSession({ deckId: null, kind: "weak_dictation", size: 10 });
+      expect(session.questions).toHaveLength(5);
+      expect(session.questions.map((q) => q.wordId)).toEqual(
+        ["weak166review", "weak166a", "weak166b", "weak166weak1", "weak166c"].map((w) => ids166.get(w)!),
+      );
+      expect(session.questions.every((q) => q.mode === "dictation")).toBe(true);
     });
   });
 });
