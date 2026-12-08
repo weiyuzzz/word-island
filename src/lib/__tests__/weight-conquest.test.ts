@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyConquestRevoke,
   applyWeightReview,
   CONQUEST_LADDER_DAYS,
   CONQUEST_REVIEW_DAYS,
@@ -158,6 +159,17 @@ describe("间隔阶梯与攻克（Issue #60）", () => {
     expect(next.reviewStreak).toBe(0);
     expect(next.wrongCount).toBe(4);
     expectIntervalDays(next, 1);
+  });
+
+  it("攻克撤销 helper（Issue #164）：与 applyWeightReview 攻克后答错分支同口径", () => {
+    const base = state({ weight: 2, wrongCount: 3, spellStreak: 3, reviewStreak: 5, conquered: true, intervalMinutes: 21 * 24 * 60 });
+    const revoked = applyConquestRevoke(base, now);
+    const viaReview = applyWeightReview(base, "en2zh", false, now);
+    expect(revoked).toEqual(viaReview);
+    expect(revoked.weight).toBe(0.5);
+    expect(revoked.conquered).toBe(false);
+    expect(revoked.wrongCount).toBe(4);
+    expectIntervalDays(revoked, 1);
   });
 });
 

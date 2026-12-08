@@ -154,6 +154,8 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
   const uid = await currentUserId();
   const day = dateKey();
   return db.transaction(async (tx) => {
+    // #164 的 nextReviewAt 用事务内时间（与 selfAssess 一致），避免等锁期间时间漂移
+    const now = new Date();
     // #154 后续：先无锁读保卫战行取当波次 wordId，再按全局锁顺序加锁——
     // 单词行 → 保卫战行 → 进度行 → 玩家行（与 submitAnswer / resolveEvent /
     // importProgress 一致：恢复第 4 步锁单词行、第 8 步写保卫战行）。
@@ -191,7 +193,11 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
     // 只记入池，不改动 SRS 熟练度/间隔等其他字段。无进度行时新建一行。
     // #61 返工：入池同步维护权重（#60 模型错误侧，与 srs.applyWeightError 同口径）：
     // 首次出错 w=1.0，此后 w×1.5（上限 3.0），s、k 清零；
-    // 熟练度/间隔/streak/lapses 与 conquered 一律不动（已攻克词照样 ×1.5、s/k 清零）。
+    // 熟练度/streak/lapses 不动。
+    // #164（Zephyr 2026-12-09 裁决 A）：保卫战答错也算“攻克后答错”——
+    // 已攻克词撤销攻克（conquered=false、w=0.5、间隔回 1 天），与
+    // srs.applyConquestRevoke 同口径（此处用 SQL 字面量）；#61 的
+    // “conquered 一律不动”例外已废除。
     // SQL 的 CASE 按更新前 wrongCount 判断首错——UPDATE 的 SET 表达式均取旧行值。
     // #152：陈旧怪物潮里残留的已知词——答错不进错词池（见下），答对也不拿
     // 波次金币（WAVE_COINS）；胜利奖励 WIN_BONUS 是整场保卫战结算账本，
@@ -205,6 +211,8 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
       .where(and(eq(wordProgress.wordId, wave.wordId), eq(wordProgress.userId, uid)))
       .for("update");
     const waveKnown = existing?.known === true;
+    // #164：已攻克词答错即撤销攻克（见下 onConflictDoUpdate）
+    const wasConquered = existing?.conquered === true;
     if (!hit) {
       if (!waveKnown) {
         const init = initialProgress();
@@ -231,9 +239,11 @@ export async function resolveRaidWave(raidId: number, waveIndex: number, answerI
             target: wordProgress.wordId,
             set: {
               wrongCount: sql`${wordProgress.wrongCount} + 1`,
-              weight: sql`case when ${wordProgress.wrongCount} = 0 then 1.0 else least(3.0, ${wordProgress.weight} * 1.5) end`,
+              // #164：已攻克词答错按攻克后答错处理，w=0.5（不是 ×1.5）；未攻克词仍按 #61 口径
+              weight: wasConquered ? 0.5 : sql`case when ${wordProgress.wrongCount} = 0 then 1.0 else least(3.0, ${wordProgress.weight} * 1.5) end`,
               spellStreak: 0,
               reviewStreak: 0,
+              ...(wasConquered ? { conquered: false, intervalMinutes: 24 * 60, nextReviewAt: new Date(now.getTime() + 24 * 60 * 60_000) } : {}),
             },
           });
       }

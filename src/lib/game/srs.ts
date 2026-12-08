@@ -184,6 +184,8 @@ export function proficiencyLabel(p: number): string {
  * - 间隔阶梯（按 k）：k=0→1 天，k=1→3 天，k=2→7 天，k=3→14 天，k=4→30 天，k=5→攻克。
  * - 攻克：k=5 且 s≥3 ⇒ w×0.1（下限 0.1），词留在错词池，nextReviewAt 定 21 天后（到期前不参与抽样）。
  * - 攻克后复查：答对 ⇒ 间隔 ×2（21→42→84 天…），w×0.8；答错 ⇒ w=0.5，间隔回 1 天，攻克撤销，s、k 清零。
+ * - #164（Zephyr 2026-12-09 裁决 A）：自评遗忘与保卫战答错也算“攻克后答错”，
+ *   同样 w=0.5、间隔回 1 天、攻克撤销；#61 留下的“conquered 一律不动”例外已废除。
  * - ×1.5 / ×0.8 是设计选择，不是论文数字。
  *
  * 实现口径（本函数只负责权重模型本身，与基础 SRS 互不干扰）：
@@ -230,14 +232,36 @@ export function initialWeightState(): WeightState {
  * 权重模型错误侧（Issue #60 错误分支，不含间隔/攻克副作用）：
  * - 首次出错 w=1.0；此后每次出错 w×1.5，上限 3.0；s、k 清零。
  * - 只返回 weight / spellStreak / reviewStreak：wrongCount、intervalMinutes、
- *   nextReviewAt 与 conquered 由调用方自行决定。#61 的自评遗忘与保卫战入池
- *   只做权重维护，不加 SRS lapse 效果——熟练度/间隔/streak/lapses 与
- *   conquered 一律不动；已攻克词也照此 ×1.5、s/k 清零，conquered 保持不变。
+ *   nextReviewAt 与 conquered 由调用方自行决定。
+ * - 注意（Issue #164，Zephyr 2026-12-09 裁决 A）：本函数不处理攻克撤销；
+ *   自评遗忘与保卫战答错在已攻克词上也算“攻克后答错”，调用方须另行撤销
+ *   攻克（conquered=false、w=0.5、间隔回 1 天，见 applyConquestRevoke），
+ *   不能只调本函数。#61 的“conquered 一律不动”例外已废除。
+ *   未攻克词仍只做权重维护，不加 SRS lapse 效果。
  * applyWeightReview 的非攻克错误分支复用本函数，保证两处口径一致。
  */
 export function applyWeightError(prev: Pick<WeightState, "weight" | "wrongCount">): { weight: number; spellStreak: 0; reviewStreak: 0 } {
   const weight = prev.wrongCount === 0 ? 1 : Math.min(WEIGHT_MAX, prev.weight * WEIGHT_ERROR_FACTOR);
   return { weight, spellStreak: 0, reviewStreak: 0 };
+}
+
+/**
+ * 攻克撤销（Issue #164，Zephyr 2026-12-09 裁决 A）：已攻克词在任何路径
+ * 答错/遗忘都算“攻克后答错”：w=0.5、间隔回 1 天、攻克撤销、s、k 清零。
+ * 学习页由 applyWeightReview 的攻克分支调用；自评遗忘（study.ts）调用；
+ * 保卫战（island-raid.ts）用 SQL 字面量走同一口径。
+ */
+export function applyConquestRevoke(prev: Pick<WeightState, "wrongCount">, now: Date = new Date()): WeightState {
+  const atDays = (days: number): Date => new Date(now.getTime() + days * DAY_MINUTES * 60_000);
+  return {
+    weight: CONQUEST_REVOKE_WEIGHT,
+    spellStreak: 0,
+    reviewStreak: 0,
+    conquered: false,
+    wrongCount: prev.wrongCount + 1,
+    intervalMinutes: DAY_MINUTES,
+    nextReviewAt: atDays(1),
+  };
 }
 
 /**
@@ -256,15 +280,7 @@ export function applyWeightReview(prev: WeightState, mode: QuizMode, correct: bo
   if (!correct) {
     if (prev.conquered) {
       // 攻克后复查答错：w=0.5，间隔回 1 天，攻克撤销，s、k 清零
-      return {
-        weight: CONQUEST_REVOKE_WEIGHT,
-        spellStreak: 0,
-        reviewStreak: 0,
-        conquered: false,
-        wrongCount: prev.wrongCount + 1,
-        intervalMinutes: DAY_MINUTES,
-        nextReviewAt: atDays(1),
-      };
+      return applyConquestRevoke(prev, now);
     }
     // 首次出错 w=1.0；此后每次出错 w×1.5，上限 3.0；s、k 清零，间隔回 1 天
     // （权重部分复用 applyWeightError，与 #61 自评/保卫战入池同口径）

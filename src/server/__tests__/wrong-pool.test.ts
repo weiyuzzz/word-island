@@ -316,7 +316,41 @@ describe("Issue #61：错词池口径（自评遗忘 / 保卫战 / 拼写锁定�
     expect(p2!.reviewStreak).toBe(0);
   });
 
-  it("#61 返工：保卫战答错入池同步维护权重（w×1.5、s/k 清零），熟练度/间隔/streak 不变；已攻克词 conquered 不动", async () => {
+  it("#164：自评遗忘已攻克词撤销攻克（conquered=false、w=0.5、间隔回 1 天）", async () => {
+    const fresh = await freshWord();
+    await setProgress(fresh.id, {
+      proficiency: 90,
+      streak: 5,
+      correctCount: 10,
+      wrongCount: 3,
+      weight: 2,
+      spellStreak: 3,
+      reviewStreak: 5,
+      conquered: true,
+      intervalMinutes: 21 * 1440,
+      nextReviewAt: new Date(Date.now() + 21 * 86400_000),
+    });
+    const before = await progressOf(fresh.id);
+    const res = await selfAssess(fresh.id, "forgotten");
+    expect(res).not.toBeNull();
+    const p = await progressOf(fresh.id);
+    expect(p!.wrongCount).toBe(4);
+    expect(p!.weight).toBe(0.5);
+    expect(p!.spellStreak).toBe(0);
+    expect(p!.reviewStreak).toBe(0);
+    expect(p!.conquered).toBe(false);
+    // 攻克撤销后间隔回 1 天（权重模型口径），不是自评 lapse 的 10 分钟
+    expect(p!.intervalMinutes).toBe(1440);
+    expect(p!.nextReviewAt!.getTime()).toBeGreaterThan(Date.now() + 23 * 3600_000);
+    expect(p!.nextReviewAt!.getTime()).toBeLessThanOrEqual(Date.now() + 25 * 3600_000);
+    expect(res!.nextReviewAt).toBe(p!.nextReviewAt!.toISOString());
+    // 自评遗忘本身的 lapse 效果保留（熟练度 -30、streak 清零、lapses+1）
+    expect(p!.proficiency).toBe(before!.proficiency - 30);
+    expect(p!.streak).toBe(0);
+    expect(p!.lapses).toBe(before!.lapses + 1);
+  });
+
+  it("#61 返工 + #164：保卫战答错入池同步维护权重（w×1.5、s/k 清零），未攻克词熟练度/间隔/streak 不变；已攻克词撤销攻克（conquered=false、w=0.5、间隔回 1 天）", async () => {
     const raid = await ensureTodayRaid(testerId);
     expect(raid).not.toBeNull();
     const detail = await getRaidDetail(raid!.id);
@@ -351,7 +385,8 @@ describe("Issue #61：错词池口径（自评遗忘 / 保卫战 / 拼写锁定�
     expect(p2!.nextReviewAt!.getTime()).toBe(before2!.nextReviewAt!.getTime());
     expect(p2!.conquered).toBe(false);
 
-    // 第 3 波：已攻克词——权重照样 ×1.5、s/k 清零，conquered 保持 true，间隔不动
+    // 第 3 波：已攻克词——#164 撤销攻克：conquered=false、w=0.5、间隔回 1 天；
+    // 熟练度/streak/lapses 仍不动（不加 lapse）
     const wave3 = detail.waves[3];
     await setProgress(wave3.wordId, {
       proficiency: 80,
@@ -370,12 +405,15 @@ describe("Issue #61：错词池口径（自评遗忘 / 保卫战 / 拼写锁定�
     expect(miss3.hit).toBe(false);
     const p3 = await progressOf(wave3.wordId);
     expect(p3!.wrongCount).toBe(4);
-    expect(p3!.weight).toBeCloseTo(3, 10); // min(3.0, 2×1.5)，触顶
+    expect(p3!.weight).toBe(0.5);
     expect(p3!.spellStreak).toBe(0);
     expect(p3!.reviewStreak).toBe(0);
-    expect(p3!.conquered).toBe(true);
+    expect(p3!.conquered).toBe(false);
+    expect(p3!.intervalMinutes).toBe(1440);
+    expect(p3!.nextReviewAt!.getTime()).toBeGreaterThan(Date.now() + 23 * 3600_000);
+    expect(p3!.nextReviewAt!.getTime()).toBeLessThanOrEqual(Date.now() + 25 * 3600_000);
     expect(p3!.proficiency).toBe(before3!.proficiency);
-    expect(p3!.intervalMinutes).toBe(before3!.intervalMinutes);
-    expect(p3!.nextReviewAt!.getTime()).toBe(before3!.nextReviewAt!.getTime());
+    expect(p3!.streak).toBe(before3!.streak);
+    expect(p3!.lapses).toBe(before3!.lapses);
   });
 });

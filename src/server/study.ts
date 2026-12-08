@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { decks, players, reviewLogs, studySessions, wordProgress, words } from "@/db/schema";
 import { and, asc, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { answerReward, levelFromXp, sessionBonus } from "@/lib/game/economy";
-import { applyReview, applyWeightError, applyWeightReview, chooseMode, gradeAnswer, initialProgress, initialWeightState, INTERVAL_LADDER_MINUTES, MASTERED_MIN_INTERVAL, resolveStatus, type ProgressState, type WeightState } from "@/lib/game/srs";
+import { applyConquestRevoke, applyReview, applyWeightError, applyWeightReview, chooseMode, gradeAnswer, initialProgress, initialWeightState, INTERVAL_LADDER_MINUTES, MASTERED_MIN_INTERVAL, resolveStatus, type ProgressState, type WeightState } from "@/lib/game/srs";
 import type {
   AnswerResult,
   ClientQuestion,
@@ -698,11 +698,15 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
       return { status: prev.status, proficiency: prev.proficiency, nextReviewAt: prev.nextReviewAt?.toISOString() ?? null };
     }
     const now = new Date();
-    // #61 返工：自评遗忘入池时同步维护权重（#60 模型错误侧，见 srs.applyWeightError）：
-    // 首次出错 w=1.0，此后 w×1.5（上限 3.0），s、k 清零；
-    // 只改 weight/spellStreak/reviewStreak，不额外动熟练度/间隔/streak/lapses，
-    // conquered 也不动（已攻克词照样 ×1.5、s/k 清零）。
-    const weightErr = grade === "forgotten" ? applyWeightError(toWeight(p)) : null;
+    // #164（Zephyr 2026-12-09 裁决 A）：自评遗忘也算“攻克后答错”——
+    // 已攻克词遗忘时撤销攻克（conquered=false、w=0.5、间隔回 1 天），与
+    // applyWeightReview 的攻克后答错分支同口径（见 srs.applyConquestRevoke）；
+    // 未攻克词仍按 #61 口径只做权重维护（w×1.5、s/k 清零），间隔仍是
+    // 自评 lapse 的 10 分钟。#61 的“conquered 一律不动”例外已废除。
+    // 注意：helper 返回的 wrongCount（+1）在此有意丢弃——自评的 wrongCount+1
+    // 已在下面的 partial 里算过，取 helper 的值会 double-count。
+    const weightRevoke = grade === "forgotten" && p.conquered ? applyConquestRevoke(toWeight(p), now) : null;
+    const weightErr = grade === "forgotten" && !weightRevoke ? applyWeightError(toWeight(p)) : null;
     let next: ProgressState;
     if (grade === "familiar") {
       const proficiency = Math.min(100, prev.proficiency + 15);
@@ -715,6 +719,10 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
       next = { ...partial, status, intervalMinutes: finalInterval, nextReviewAt: new Date(now.getTime() + finalInterval * 60_000) };
     } else {
       const proficiency = Math.max(0, prev.proficiency - 30);
+      // #164：已攻克词遗忘时撤销攻克，间隔回 1 天（权重模型口径，错词池内词
+      // 以权重模型间隔为准，与 submitAnswer 的合并规则一致）；否则仍是自评
+      // lapse 的 10 分钟。
+      const intervalMinutes = weightRevoke ? weightRevoke.intervalMinutes : INTERVAL_LADDER_MINUTES[0];
       const partial = {
         proficiency,
         streak: 0,
@@ -722,12 +730,12 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
         // #37：自评“遗忘”进入错词池（wrongCount+1），与答错入池同一口径
         wrongCount: prev.wrongCount + 1,
         lapses: prev.status !== "new" ? prev.lapses + 1 : prev.lapses,
-        intervalMinutes: INTERVAL_LADDER_MINUTES[0],
+        intervalMinutes,
         nextReviewAt: null,
         lastReviewedAt: now,
       };
       const status = resolveStatus(prev.status, partial);
-      next = { ...partial, status, nextReviewAt: new Date(now.getTime() + INTERVAL_LADDER_MINUTES[0] * 60_000) };
+      next = { ...partial, status, nextReviewAt: weightRevoke?.nextReviewAt ?? new Date(now.getTime() + INTERVAL_LADDER_MINUTES[0] * 60_000) };
     }
     await tx
       .update(wordProgress)
@@ -739,8 +747,10 @@ export async function selfAssess(wordId: number, grade: SelfGrade): Promise<Self
         wrongCount: next.wrongCount,
         lapses: next.lapses,
         intervalMinutes: next.intervalMinutes,
-        // #61 返工：仅自评遗忘入池时同步权重（familiar/ok 不动权重字段）
+        // #61 返工：仅自评遗忘入池时同步权重（familiar/ok 不动权重字段）；
+        // #164：已攻克词遗忘时另行撤销攻克（w=0.5、s/k 清零、conquered=false）
         ...(weightErr ? { weight: weightErr.weight, spellStreak: weightErr.spellStreak, reviewStreak: weightErr.reviewStreak } : {}),
+        ...(weightRevoke ? { weight: weightRevoke.weight, spellStreak: weightRevoke.spellStreak, reviewStreak: weightRevoke.reviewStreak, conquered: false } : {}),
         lastReviewedAt: now,
         nextReviewAt: next.nextReviewAt,
         masteredAt: next.status === "mastered" ? sql`coalesce(${wordProgress.masteredAt}, ${now.toISOString()}::timestamptz)` : null,
