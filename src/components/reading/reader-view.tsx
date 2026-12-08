@@ -61,6 +61,8 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
   const secondsRef = useRef(0);
   const unsentRef = useRef(0);
   const flushingRef = useRef(false);
+  // #169 B-11：1 秒计时器的 id，finish() 成功后清掉（读完后不再计时）
+  const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [syncFailed, setSyncFailed] = useState(false);
   const finishedRef = useRef(initial.deliveryStatus === "finished");
   const [busy, setBusy] = useState(false);
@@ -98,6 +100,7 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
   }, [setCurrent, paragraphs.length]);
 
   // 阅读计时：页面可见时每秒 +1；滚动触底视为读到最后一段
+  // #169 B-11：finish() 成功后清掉本计时器（tickRef），读完后不再累计秒数。
   useEffect(() => {
     const t = setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -108,13 +111,18 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
         setCurrent(paragraphs.length - 1);
       }
     }, 1000);
-    return () => clearInterval(t);
+    tickRef.current = t;
+    return () => {
+      clearInterval(t);
+      tickRef.current = null;
+    };
   }, [setCurrent, paragraphs.length]);
 
   // 周期性保存进度（15s 一次）
-  // 分片发送 unsent 的全部秒数（每片 ≤30 秒，成功才扣减）；某片失败时延迟 3 秒重试一次，
+  // 分片发送 unsent 的全部秒数（每片 ≤30 秒，先认领再发送：发送前扣减，
+  // 失败时归还，见 flush 内注释）；某片失败时延迟 3 秒重试一次，
   // 两次都失败则保留剩余秒数（留待下次 flush）并显示轻量同步失败提示。
-  // 定时器与重试用 flushingRef 防重入；卸载时传 { allowRetry: false }，尽力发一次，不等重试。
+  // 定时器与重试用 flushingRef 防重入；卸载时传 { allowRetry: false }，尽力发一次，不等重试.
   useEffect(() => {
     if (!initial.deliveryId && !book) return;
     const deliveryId = initial.deliveryId;
@@ -137,16 +145,24 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
       try {
         while (unsentRef.current > 0) {
           const add = Math.min(FLUSH_CHUNK_SECONDS, unsentRef.current);
+          // #169 B-11（复审 must-fix）：先认领再发送——发送前就把这片
+          // 从 unsent 扣掉，两次都失败时再还回去。在途 flush（await 未
+          // 返回）与 pagehide 的 flushBeacon 不再同时看到同一批秒数：
+          // beacon 只能看到未被认领的剩余秒数，服务端 saveProgress 只做
+          // 累加，也就不会把同一批秒数算两次。旧逻辑是成功后才扣减，
+          // beacon 会把在途那片重发一次。
+          unsentRef.current -= add;
           let ok = await sendChunk(add);
           if (!ok && opts?.allowRetry !== false) {
             await new Promise((resolve) => setTimeout(resolve, FLUSH_RETRY_DELAY_MS));
             ok = await sendChunk(add);
           }
           if (!ok) {
+            // 两次都失败：把认领的秒数还回去，留待下次 flush / 卸载 beacon 再发。
+            unsentRef.current += add;
             setSyncFailed(true);
             return;
           }
-          unsentRef.current -= add;
         }
         setSyncFailed(false);
       } finally {
@@ -154,13 +170,35 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
       }
     };
 
+    // #169 B-11：卸载上报改走 navigator.sendBeacon（/api/reading-progress），
+    // 硬关闭时普通 fetch 可能被丢弃（最多丢约 15 秒），beacon 由浏览器保证送出。
+    // pagehide（切走/关标签）与 effect 清理（组件卸载）共用同一函数：先跑到的那
+    // 个发 beacon 并乐观清零 unsent，后跑到的因 unsent 为 0 直接跳过，不重复发。
+    // 与在途 flush 不重复：flush 发送前已先认领（从 unsent 扣掉）那片秒数，
+    // beacon 只能看到未被认领的剩余秒数；flush 两次失败时认领的秒数会还回去。
+    // Beacon 不可用或入队失败时回退普通 flush 尽力发一次。
+    const flushBeacon = () => {
+      if (finishedRef.current || unsentRef.current <= 0) return;
+      const payload = book
+        ? { kind: "book", bookId: book.bookId, chapterIndex: book.chapterIndex, paragraphIndex: currentRef.current, addSeconds: unsentRef.current }
+        : { kind: "article", deliveryId: deliveryId!, paragraphIndex: currentRef.current, addSeconds: unsentRef.current };
+      const sent =
+        typeof navigator !== "undefined" &&
+        typeof navigator.sendBeacon === "function" &&
+        navigator.sendBeacon("/api/reading-progress", new Blob([JSON.stringify(payload)], { type: "application/json" }));
+      if (sent) unsentRef.current = 0;
+      else void flush({ allowRetry: false });
+    };
+
     const t = setInterval(() => void flush(), 15000);
     const onHide = () => void flush();
     document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flushBeacon);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", onHide);
-      void flush({ allowRetry: false });
+      window.removeEventListener("pagehide", flushBeacon);
+      flushBeacon();
     };
   }, [initial.deliveryId, book]);
 
@@ -367,6 +405,11 @@ export function ReaderView({ initial, aiEnabled, book }: { initial: ArticleView;
       return;
     }
     finishedRef.current = true;
+    // #169 B-11：读完后 1 秒计时器停止，不再累计秒数
+    if (tickRef.current !== null) {
+      clearInterval(tickRef.current);
+      tickRef.current = null;
+    }
     setStatus("finished");
     setReward(res.data);
     setReadMinutes(Math.max(1, Math.round(secondsRef.current / 60)));

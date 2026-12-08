@@ -271,11 +271,6 @@ export function canPlaceOnSlot(def: BuildingDef, slot: IslandSlot): boolean {
   return def.terrain === slot.terrain;
 }
 
-export function refundFor(def: BuildingDef, level: number): number {
-  const spent = def.buildCost + def.upgradeCosts.slice(0, Math.max(0, level - 1)).reduce((a, b) => a + b, 0);
-  return Math.floor(spent * 0.5);
-}
-
 // ---------- 岛屿主题 ----------
 
 export interface IslandThemeDef {

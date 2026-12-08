@@ -87,21 +87,38 @@ describe("花园 LIMIT 300 截断与恒真死分支清理（#23）", () => {
     await pool.end();
   });
 
-  it("getGarden('all') 返回全部 400 词，不再被 LIMIT 300 截断", async () => {
-    const garden = await getGarden("all");
-    expect(garden.total).toBe(400);
-    expect(garden.plants).toHaveLength(400);
-    expect(garden.plants.every((p) => p.correctCount >= 1)).toBe(true);
-    expect(garden.counts).toEqual({ seed: 80, sprout: 80, sapling: 80, tree: 80, bloom: 80 });
-    expect(Object.values(garden.counts).reduce((a, b) => a + b, 0)).toBe(400);
+  it("getGarden('all') 返回全部 400 词，不再被 LIMIT 300 截断（#169 C-11：分页取，每页 60）", async () => {
+    const first = await getGarden("all");
+    expect(first.total).toBe(400);
+    expect(first.filteredTotal).toBe(400);
+    expect(first.plants).toHaveLength(60);
+    expect(first.hasMore).toBe(true);
+    expect(first.counts).toEqual({ seed: 80, sprout: 80, sapling: 80, tree: 80, bloom: 80 });
+    expect(Object.values(first.counts).reduce((a, b) => a + b, 0)).toBe(400);
+    // 其余页接上：全部 400 个互不重叠、都已种下（correctCount >= 1）
+    const rest: typeof first.plants = [];
+    for (let offset = 60; offset < 400; offset += 200) {
+      const page = await getGarden("all", { limit: 200, offset });
+      rest.push(...page.plants);
+      expect(page.total).toBe(400);
+    }
+    const all = [...first.plants, ...rest];
+    expect(new Set(all.map((p) => p.id)).size).toBe(400);
+    expect(all.every((p) => p.correctCount >= 1)).toBe(true);
   });
 
-  it("getGarden('bloom') 只返回 bloom 阶段的植物（JS 层按 stageOf 过滤）", async () => {
-    const garden = await getGarden("bloom");
-    expect(garden.plants).toHaveLength(80);
-    expect(garden.plants.every((p) => p.stage === "bloom")).toBe(true);
+  it("getGarden('bloom') 只返回 bloom 阶段的植物（JS 层按 stageOf 过滤，#169 C-11：分页取）", async () => {
+    const first = await getGarden("bloom");
+    expect(first.filteredTotal).toBe(80);
+    expect(first.plants).toHaveLength(60);
+    expect(first.plants.every((p) => p.stage === "bloom")).toBe(true);
+    expect(first.hasMore).toBe(true);
+    const second = await getGarden("bloom", { offset: 60 });
+    expect(second.plants).toHaveLength(20);
+    expect(second.plants.every((p) => p.stage === "bloom")).toBe(true);
+    expect(second.hasMore).toBe(false);
     // counts 仍按全量计算，供筛选标签使用
-    expect(Object.values(garden.counts).reduce((a, b) => a + b, 0)).toBe(400);
-    expect(garden.counts.bloom).toBe(80);
+    expect(Object.values(first.counts).reduce((a, b) => a + b, 0)).toBe(400);
+    expect(first.counts.bloom).toBe(80);
   });
 });

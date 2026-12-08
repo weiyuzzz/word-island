@@ -17,6 +17,13 @@ const WAVE_COINS = 15;
 const WIN_BONUS = { coins: 60, xp: 40 } as const;
 const MONSTERS = ["👾", "👹", "👻", "🐙", "🦑", "🦇"];
 
+/**
+ * 词库为空（#169 C-8）：预期失败——用户还没学过任何词，刷不出怪物潮。
+ * ensureTodayRaid 遇到它返回 null（岛屿页当作“今天尚无怪物潮”）；
+ * 其他异常（DB 故障等）是非预期失败，必须重新抛出，不能静默吞掉。
+ */
+export class EmptyWordBankError extends Error {}
+
 async function buildWaves(uid: number): Promise<RaidWave[]> {
   // 优先学习中的词（复习怪物潮最有效），不足时用全部词补
   // #152：已标熟悉（known，Issue #98）的词永久退出怪物潮，两路查询都排除
@@ -40,7 +47,7 @@ async function buildWaves(uid: number): Promise<RaidWave[]> {
     const seen = new Set(pool.map((p) => p.id));
     pool = [...pool, ...all.filter((a) => !seen.has(a.id))];
   }
-  if (pool.length === 0) throw new Error("词库还是空的，先去学习或导入一些单词再来保卫岛屿");
+  if (pool.length === 0) throw new EmptyWordBankError("词库还是空的，先去学习或导入一些单词再来保卫岛屿");
   const picked = shuffle(pool).slice(0, Math.min(WAVES, pool.length));
   const usedOptions = new Set<string>();
   const waves: RaidWave[] = picked.map((w, i) => {
@@ -80,7 +87,9 @@ async function findTodayRaid(uid: number, day: string) {
   return row ?? null;
 }
 
-/** 上岛时惰性确保今日怪物潮存在（胜利/失败后当天不再刷） */
+/** 上岛时惰性确保今日怪物潮存在（胜利/失败后当天不再刷）。
+ * 预期失败（词库空）返回 null；非预期失败（DB 异常等）重新抛出，
+ * 由 getIsland 转为 raidError 态、岛屿页提示重试（#169 C-8）。 */
 export async function ensureTodayRaid(uid: number): Promise<RaidSummary | null> {
   await ensureSeeded();
   const day = dateKey();
@@ -100,8 +109,9 @@ export async function ensureTodayRaid(uid: number): Promise<RaidSummary | null> 
     const raced = await findTodayRaid(uid, day);
     return raced ? toSummary(raced) : null;
   } catch (e) {
+    if (e instanceof EmptyWordBankError) return null;
     console.error("[raid] 生成怪物潮失败", e);
-    return null;
+    throw e;
   }
 }
 

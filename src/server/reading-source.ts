@@ -1,7 +1,7 @@
 import { db } from "@/db";
 import { articles } from "@/db/schema";
 import { buildVocabIndex, estimateLevel } from "@/lib/reading/text";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 /**
  * 书屿 · 文章抓取与正文清洗
@@ -205,7 +205,7 @@ export async function fetchGuardian(limit = 4): Promise<RawArticle[]> {
 
 // ---------- BBC（热点备用，无 key） ----------
 
-const BBC_FEEDS = ["http://feeds.bbci.co.uk/news/world/rss.xml", "http://feeds.bbci.co.uk/news/science_and_environment/rss.xml"];
+const BBC_FEEDS = ["https://feeds.bbci.co.uk/news/world/rss.xml", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml"];
 
 export async function fetchBbc(limit = 3): Promise<RawArticle[]> {
   const out: RawArticle[] = [];
@@ -330,8 +330,8 @@ export interface ManualArticleInput {
   text: string;
 }
 
-/** 手动导入：按空行分段 */
-export async function importManualArticle(input: ManualArticleInput): Promise<{ id: number }> {
+/** 手动导入：按空行分段；URL 冲突时返回既有行（与 storeArticles 同口径去重） */
+export async function importManualArticle(input: ManualArticleInput): Promise<{ id: number; existed?: boolean }> {
   const paragraphs = input.text
     .split(/\n\s*\n/)
     .map((s) => s.replace(/\s+/g, " ").trim())
@@ -352,8 +352,17 @@ export async function importManualArticle(input: ManualArticleInput): Promise<{ 
       level: estimateLevel(paragraphs),
       vocabIndex: buildVocabIndex(paragraphs),
     })
+    .onConflictDoNothing({ target: articles.url })
     .returning({ id: articles.id });
-  return { id: row.id };
+  if (row) return { id: row.id };
+  // 冲突且 url 非空：返回既有行 id，而不是抛唯一键错误（B-5）。
+  // url 为空时唯一索引不生效（NULL 不冲突），走到这里说明插入本身失败。
+  const url = input.url?.trim();
+  if (url) {
+    const [existing] = await db.select({ id: articles.id }).from(articles).where(eq(articles.url, url)).limit(1);
+    if (existing) return { id: existing.id, existed: true };
+  }
+  throw new Error("导入失败，请重试");
 }
 
 /** 文章池统计（后台展示用） */

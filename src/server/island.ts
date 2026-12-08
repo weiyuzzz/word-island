@@ -10,7 +10,6 @@ import {
   getSlot,
   isSlotUnlocked,
   maxLevel,
-  refundFor,
   slotUnlockLabel,
   upgradeCost,
 } from "@/lib/game/buildings";
@@ -156,6 +155,9 @@ async function loadState(executor: DbExecutor, player: PlayerRow): Promise<Islan
     raid: raid[0]
       ? { id: raid[0].id, status: raid[0].status as "active" | "won" | "lost", wavesTotal: raid[0].wavesTotal, wavesResolved: raid[0].wavesResolved, hearts: raid[0].hearts, maxHearts: raid[0].maxHearts }
       : null,
+    // #169 C-8：怪物潮加载失败态；loadState 本身不生成怪物潮，默认 false，
+    // getIsland 在 ensureTodayRaid 抛错时覆盖为 true。
+    raidError: false,
   };
 }
 
@@ -163,8 +165,15 @@ export async function getIsland(): Promise<IslandState> {
   await ensureSeeded();
   const uid = await currentUserId();
   const player = await getPlayerForIsland(uid);
-  await ensureTodayRaid(uid);
-  return loadState(db, player);
+  // #169 C-8：怪物潮生成失败不能让整页崩掉——预期失败（词库空）时 raid 为 null；
+  // 非预期失败（DB 异常）转为 raidError 态，岛屿页提示“怪物潮加载失败，请重试”。
+  let raidError = false;
+  try {
+    await ensureTodayRaid(uid);
+  } catch {
+    raidError = true;
+  }
+  return { ...(await loadState(db, player)), raidError };
 }
 
 async function getPlayerForIsland(uid: number): Promise<PlayerRow> {
