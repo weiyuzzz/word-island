@@ -221,6 +221,8 @@ export async function getStats(): Promise<StatsData> {
   const weakWords = await getWeakWords(uid);
 
   // 熟悉的词（Issue #98）：已标熟悉、永久退出复习的词，统计页列出、可逐个恢复复习
+  // #169 C-7：不再 LIMIT 100 静默截断——熟悉词超 100 个时其余的词也要能看到并恢复。
+  // 全量返回，数量级由用户词库决定（恢复按钮在列表行内，截断会丢恢复入口）。
   const knownRows = await db
     .select({
       id: words.id,
@@ -232,8 +234,7 @@ export async function getStats(): Promise<StatsData> {
     .from(words)
     .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
     .where(and(eq(words.userId, uid), eq(wordProgress.known, true)))
-    .orderBy(asc(words.word))
-    .limit(100);
+    .orderBy(asc(words.word));
   const knownWords: KnownWord[] = knownRows.map((r) => ({
     id: r.id,
     word: r.word,

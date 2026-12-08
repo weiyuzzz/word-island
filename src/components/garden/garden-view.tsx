@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { BookOpen, Box, LayoutGrid, Search, Sprout, TreeDeciduous, Trees, Flower2, Filter } from "lucide-react";
 import type { GardenPlant, GardenStage } from "@/lib/game/model";
@@ -98,7 +98,12 @@ export interface GardenData {
   plants: GardenPlant[];
   counts: Record<GardenStage, number>;
   total: number;
+  filteredTotal: number;
+  hasMore: boolean;
 }
+
+/** #169 C-11：每页条数，与服务端 GARDEN_PAGE_SIZE 一致 */
+const GARDEN_PAGE_SIZE = 60;
 
 export function GardenView({ initial }: { initial?: GardenData }) {
   const toast = useToast();
@@ -106,23 +111,58 @@ export function GardenView({ initial }: { initial?: GardenData }) {
   const [counts, setCounts] = useState<Record<GardenStage, number>>(
     initial?.counts ?? { seed: 0, sprout: 0, sapling: 0, tree: 0, bloom: 0 },
   );
+  const [total, setTotal] = useState(initial?.total ?? 0);
+  const [filteredTotal, setFilteredTotal] = useState(initial?.filteredTotal ?? initial?.total ?? 0);
+  const [hasMore, setHasMore] = useState(initial?.hasMore ?? false);
   const [filter, setFilter] = useState<GardenStage | "all">("all");
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [detail, setDetail] = useState<GardenPlant | null>(null);
   const [loading, startTransition] = useTransition();
+  const [loadingMore, setLoadingMore] = useState(false);
   const [sceneMode, setSceneMode] = useSceneMode("word-island:garden-mode");
+  // 服务端首屏已带第一页（filter=all、q 为空）时，首次 effect 不重复请求
+  const initialConsumedRef = useRef(false);
 
+  // 搜索防抖 300ms：输入过程中不发请求
   useEffect(() => {
-    if (initial) return;
+    const t = setTimeout(() => setDebouncedQ(q), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  // #169 C-11：列表分页 + 按阶段懒加载——切阶段或搜索时只取对应第一页，
+  // 服务端仍全量算 counts/total；“加载更多”追加下一页。
+  useEffect(() => {
+    if (initial && !initialConsumedRef.current && filter === "all" && debouncedQ === "") {
+      initialConsumedRef.current = true;
+      return;
+    }
+    initialConsumedRef.current = true;
     startTransition(async () => {
-      const res = await getGardenAction("all");
+      const res = await getGardenAction(filter, { limit: GARDEN_PAGE_SIZE, offset: 0, q: debouncedQ || undefined });
       if (!res.ok) return toast({ kind: "error", title: res.error });
       setPlants(res.data.plants);
       setCounts(res.data.counts);
+      setTotal(res.data.total);
+      setFilteredTotal(res.data.filteredTotal);
+      setHasMore(res.data.hasMore);
     });
-  }, [initial, toast]);
+  }, [initial, filter, debouncedQ, toast]);
 
-  const visible = plants.filter((p) => (filter === "all" || p.stage === filter) && (!q.trim() || p.word.includes(q.trim().toLowerCase()) || p.meaning.includes(q.trim())));
+  const loadMore = () => {
+    setLoadingMore(true);
+    startTransition(async () => {
+      const res = await getGardenAction(filter, { limit: GARDEN_PAGE_SIZE, offset: plants.length, q: debouncedQ || undefined });
+      setLoadingMore(false);
+      if (!res.ok) return toast({ kind: "error", title: res.error });
+      setPlants((prev) => [...prev, ...res.data.plants]);
+      setFilteredTotal(res.data.filteredTotal);
+      setHasMore(res.data.hasMore);
+    });
+  };
+
+  // 阶段过滤与搜索已在服务端做，plants 即当前页的可见列表
+  const visible = plants;
 
   return (
     <div className="space-y-5">
@@ -135,7 +175,7 @@ export function GardenView({ initial }: { initial?: GardenData }) {
         <div className="flex flex-wrap items-center gap-4">
           {STAGES.map((s) => {
             const active = filter === s;
-            const count = s === "all" ? plants.length : counts[s as GardenStage];
+            const count = s === "all" ? total : counts[s as GardenStage];
             return (
               <button key={s} type="button" onClick={() => setFilter(s)} className={cn("inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-sm font-medium transition", active ? "border-leaf-400 bg-leaf-50 text-leaf-700" : "border-slate-200 bg-white text-slate-500 hover:border-leaf-200")}>
                 {s === "all" ? <Sprout className="h-4 w-4" /> : s === "seed" ? <Sprout className="h-4 w-4" /> : s === "sprout" ? <Sprout className="h-4 w-4" /> : s === "sapling" ? <TreeDeciduous className="h-4 w-4" /> : s === "tree" ? <Trees className="h-4 w-4" /> : <Flower2 className="h-4 w-4" />}
@@ -181,6 +221,18 @@ export function GardenView({ initial }: { initial?: GardenData }) {
           {visible.map((p) => (
             <Plant key={p.id} plant={p} onClick={() => setDetail(p)} />
           ))}
+        </div>
+      )}
+
+      {/* #169 C-11：已加载页数 / 总数 + 加载更多（服务端分页，counts/total 全量） */}
+      {plants.length > 0 && (
+        <div className="flex flex-col items-center gap-2 pt-1">
+          <span className="text-xs text-slate-400">已显示 {plants.length} / 共 {filteredTotal} 个</span>
+          {hasMore && (
+            <Button size="sm" variant="secondary" loading={loadingMore} onClick={loadMore}>
+              加载更多
+            </Button>
+          )}
         </div>
       )}
 

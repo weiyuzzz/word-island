@@ -543,6 +543,16 @@ export function IslandView({ initial }: { initial: IslandState }) {
         </div>
       </div>
 
+      {/* #169 C-8：怪物潮加载失败态（词库空不算失败，不显示） */}
+      {island.raidError && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-coral-200 bg-coral-50 px-4 py-3 text-sm text-coral-700">
+          <span>怪物潮加载失败，请重试</span>
+          <Button size="sm" variant="secondary" onClick={() => router.refresh()}>
+            重试
+          </Button>
+        </div>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
         {/* Scene */}
         <Card className={cn("relative overflow-hidden rounded-4xl border-0", palette.cardBg)}>

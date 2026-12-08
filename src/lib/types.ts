@@ -390,6 +390,8 @@ export interface IslandState {
   themes: string[];
   /** 今日保卫战状态；无则今天尚未刷怪 */
   raid: RaidSummary | null;
+  /** #169 C-8：怪物潮加载失败（DB 异常等非预期失败），岛屿页提示重试；词库空不算失败 */
+  raidError: boolean;
 }
 
 export interface ImportResult {

@@ -299,6 +299,12 @@ export const gameSchemas = {
   claimQuest: z.string().trim().min(1).max(64),
   buyItem: z.string().trim().min(1).max(64),
   getGarden: z.enum(["all", "seed", "sprout", "sapling", "tree", "bloom"]),
+  /** #169 C-11：花园列表分页参数（服务端校验，limit 上限 200） */
+  getGardenPage: z.object({
+    limit: z.number().int().min(1).max(200).optional(),
+    offset: z.number().int().min(0).optional(),
+    q: z.string().trim().max(50).optional(),
+  }),
 };
 
 export type SchemaKey = keyof typeof schemas;

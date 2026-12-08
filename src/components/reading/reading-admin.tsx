@@ -40,7 +40,8 @@ export function ReadingAdminCard({ pool }: { pool: { source: string; count: numb
       const res = await manualImportArticleAction({ title: form.title, topic: form.topic || undefined, url: form.url || undefined, author: form.author || undefined, text: form.text });
       setImporting(false);
       if (res.ok) {
-        toast({ kind: "success", title: `已导入「${form.title.trim()}」` });
+        // B-5：重复 URL 不再抛错，返回既有行 id + existed，提示已存在而不是“已导入”
+        toast({ kind: "success", title: res.data.existed ? `「${form.title.trim()}」已存在（该链接已导入过）` : `已导入「${form.title.trim()}」` });
         setForm({ title: "", topic: "", url: "", author: "", text: "" });
         router.refresh();
       } else {
