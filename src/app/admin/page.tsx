@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { AdminLogin } from "@/components/auth/admin-login";
 import { AdminPanel } from "@/components/auth/admin-panel";
 import { listUsersForAdmin } from "@/server/auth";
+import { listSystemBooksForAdmin } from "@/server/books";
 import { articlePoolStats } from "@/server/reading-source";
 import { getSessionUser, isAdminGateVerified } from "@/server/session";
 
@@ -27,6 +28,6 @@ export default async function AdminPage() {
     );
   }
   if (!user || user.role !== "admin") notFound();
-  const [users, pool] = await Promise.all([listUsersForAdmin(), articlePoolStats()]);
-  return <AdminPanel currentUserId={user.id} initialUsers={users} pool={pool} />;
+  const [users, pool, systemBooks] = await Promise.all([listUsersForAdmin(), articlePoolStats(), listSystemBooksForAdmin()]);
+  return <AdminPanel currentUserId={user.id} initialUsers={users} pool={pool} systemBooks={systemBooks} />;
 }

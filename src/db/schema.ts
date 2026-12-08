@@ -629,9 +629,20 @@ export const books = pgTable(
     totalChapters: integer("total_chapters").notNull().default(0),
     wordCount: integer("word_count").notNull().default(0),
     level: integer("level").notNull().default(3), // 1-5 难度，与 articles.level 同标尺
+    /** 推荐 / 置顶（Issue #128）：仅系统书可标，书架里排在前面 */
+    recommended: boolean("recommended").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("books_user_idx").on(t.userId)],
+  (t) => [
+    index("books_user_idx").on(t.userId),
+    // 系统书同名唯一（Issue #128）：并发重跑种子 / 两人同时推同名书时，
+    // 先查后写在 READ COMMITTED 下防不住并发，唯一索引是最后防线；
+    // 用户书 userId 非 NULL，不受影响
+    // 注意：where 子句用 sql 模板写字面量 'system'——用 and()/eq() 时
+    // drizzle-kit 会把字面量生成为 $1 占位符，app 的迁移器执行时不绑定参数，
+    // 0014 会在 CREATE INDEX 处失败；字面量形式生成的 SQL 可直接执行
+    uniqueIndex("books_system_title_uidx").on(t.title).where(sql`${t.userId} IS NULL AND ${t.source} = 'system'`),
+  ],
 );
 
 /** 章节：chapterIndex 从 0 起，与段落进度下标保持同一 0-based 约定 */
