@@ -286,10 +286,14 @@ export function recordLoginFailure(username: string, ip?: string, nowMs = Date.n
   if (ip && ip !== "unknown") loginIpFailureLimiter.tryConsume(`login:ip:${ip}`, nowMs);
 }
 
-/** 登录成功后清零：该用户名与该 IP 的失败计数都清掉（下次失败从 0 重新计）。 */
-export function resetLoginFailures(username: string, ip?: string): void {
+/**
+ * 登录成功后清零（Issue #173 N9）：只清该用户名的失败计数，绝不清 IP 维度——
+ * 同一 NAT/CGNAT 出口后，任意一人的成功登录都会清掉攻击者在该 IP 上累计的
+ * 失败计数，削弱 IP 锁。IP 维度的计数只随时间窗口自然过期。
+ * `ip` 参数保留在签名里供调用方原样传递，避免改动调用点；本函数不再使用它。
+ */
+export function resetLoginFailures(username: string, _ip?: string): void {
   loginUserFailureLimiter.resetKey(`login:user:${username.trim()}`);
-  if (ip && ip !== "unknown") loginIpFailureLimiter.resetKey(`login:ip:${ip}`);
 }
 
 /**

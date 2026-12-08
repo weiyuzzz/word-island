@@ -70,6 +70,8 @@ describe("secure 标志判定（#8）", () => {
   });
 
   it("经 HTTPS 反代（x-forwarded-proto=https）→ secure", async () => {
+    // Issue #173 N10：协议头只在可信反代声明（TRUST_PROXY）时采信
+    vi.stubEnv("TRUST_PROXY", "true");
     mockForwardedProto = "https";
     await expect(shouldUseSecureCookies()).resolves.toBe(true);
     const opts = await sessionCookieOptions(3600);
@@ -83,7 +85,15 @@ describe("secure 标志判定（#8）", () => {
     await expect(shouldUseSecureCookies()).resolves.toBe(true);
   });
 
+  it("直连模式忽略客户端伪造的 x-forwarded-proto=https（Issue #173 N10）", async () => {
+    // TRUST_PROXY 未设：即使请求头自称 https，也视为直连明文 HTTP，不带 secure
+    mockForwardedProto = "https";
+    await expect(shouldUseSecureCookies()).resolves.toBe(false);
+    expect((await sessionCookieOptions(3600)).secure).toBe(false);
+  });
+
   it("多值 x-forwarded-proto 取首项判断", async () => {
+    vi.stubEnv("TRUST_PROXY", "true");
     mockForwardedProto = "https, http";
     await expect(shouldUseSecureCookies()).resolves.toBe(true);
     mockForwardedProto = "http, https";
@@ -145,6 +155,8 @@ describe("写 Cookie 接线（真实数据库 + 模拟请求头）", () => {
   });
 
   it("HTTPS 下 createSession 的会话 Cookie 带 secure，且 token 与库中一致", async () => {
+    // Issue #173 N10：可信反代声明下协议头才采信
+    vi.stubEnv("TRUST_PROXY", "true");
     mockForwardedProto = "https";
     await createSession(userId);
     const calls = setCallsFor(SESSION_COOKIE);
@@ -171,6 +183,8 @@ describe("写 Cookie 接线（真实数据库 + 模拟请求头）", () => {
   });
 
   it("HTTPS 下后台登录：会话 Cookie 带 secure，服务端二次验证已打标且不再写 gate cookie", async () => {
+    // Issue #173 N10：可信反代声明下协议头才采信
+    vi.stubEnv("TRUST_PROXY", "true");
     mockForwardedProto = "https";
     const res = await adminLoginAction({ username: "cookieadmin", password: "test123456" });
     expect(res.ok).toBe(true);

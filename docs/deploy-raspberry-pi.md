@@ -130,6 +130,13 @@ cloudflared tunnel --url http://localhost:3000
 （Issue #163）。无论哪种模式，拿不到可信 IP 时都不会直接拦请求
 （不 fail-closed），只是跳过 IP 维度；用户名 / 每用户维度限流不受影响。
 
+`TRUST_PROXY` 同时决定会话 Cookie 的 secure 标志是否采信
+`X-Forwarded-Proto`（Issue #173 N10）：代理模式下反代传来的
+`x-forwarded-proto=https` 才加 secure；直连模式一律不带 secure（直连
+即明文 HTTP，客户端自带的协议头不可信、直接忽略）。生产部署只经
+HTTPS 反代暴露，不直接暴露 HTTP 端口；Tailscale 内网直连是明文 HTTP，
+secure 标志必须豁免，否则浏览器不存 Cookie、登录不上。
+
 ## 备份
 
 生产备份（定时、保留策略、异地拷贝、恢复演练、回滚）见
