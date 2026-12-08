@@ -8,15 +8,19 @@ import { adminCreateUserAction, adminDeleteUserAction, adminResetPasswordAction,
 import { Button, Card, useToast } from "../ui";
 import { ConfirmDialog, useConfirm } from "../confirm-dialog";
 import { ReadingAdminCard } from "../reading/reading-admin";
+import { BookAdminCard } from "../reading/book-admin";
+import type { SystemBookRow } from "@/server/books";
 
 export function AdminPanel({
   currentUserId,
   initialUsers,
   pool,
+  systemBooks,
 }: {
   currentUserId: number;
   initialUsers: AdminUserRow[];
   pool: { source: string; count: number }[];
+  systemBooks: SystemBookRow[];
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -103,6 +107,8 @@ export function AdminPanel({
       </div>
 
       <ReadingAdminCard pool={pool} />
+
+      <BookAdminCard systemBooks={systemBooks} />
 
       <Card className="p-5">
         <div className="text-sm font-semibold">AI 例句预生成</div>

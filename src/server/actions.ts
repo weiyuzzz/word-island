@@ -51,11 +51,14 @@ import {
   deleteBook,
   deleteBookNote,
   finishBook,
+  insertSystemBook,
+  listSystemBooksForAdmin,
   removeBookHighlight,
   saveBookHighlight,
   saveBookNote,
   saveBookProgress,
   setBookNoteFamiliarity,
+  setBookRecommended,
 } from "./books";
 import { importManualArticle, ingestNews, ingestSource } from "./reading-source";
 import { canCurrentUserReadArticle, importUserArticleFromFile, importUserArticleFromText, importUserArticleFromUrl } from "./user-articles";
@@ -636,6 +639,25 @@ export async function createBookAction(input: { title: string; author?: string; 
   const parsed = schemas.createBook.safeParse(input);
   if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
   return run(() => createBook(parsed.data));
+}
+
+// ---------- 管理员推书（Issue #128） ----------
+export async function createSystemBookAction(input: { title: string; author?: string; format: "txt" | "epub"; content: string; recommended?: boolean }) {
+  const parsed = schemas.createSystemBook.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(async () => {
+    await requireAdminGate();
+    return insertSystemBook(parsed.data);
+  });
+}
+
+export async function setBookRecommendedAction(input: { bookId: number; recommended: boolean }) {
+  const parsed = schemas.setBookRecommended.safeParse(input);
+  if (!parsed.success) return { ok: false, error: sanitizeError(parsed.error) } as ActionResult<never>;
+  return run(async () => {
+    await requireAdminGate();
+    return setBookRecommended(parsed.data.bookId, parsed.data.recommended);
+  });
 }
 
 export async function saveBookProgressAction(input: { bookId: number; chapterIndex: number; paragraphIndex: number; addSeconds: number }) {

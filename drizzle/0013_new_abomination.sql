@@ -1,0 +1,1 @@
+ALTER TABLE "books" ADD COLUMN "recommended" boolean DEFAULT false NOT NULL;

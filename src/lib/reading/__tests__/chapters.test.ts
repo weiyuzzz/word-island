@@ -230,6 +230,41 @@ describe("splitTxtToChapters（有标题）", () => {
     expect(isChapterHeading("第 3 章：序幕")).toBe(true);
   });
 
+  it("isChapterHeading 回归：Gutenberg 惯例的收尾句号是标题（Issue #128）", () => {
+    // Project Gutenberg 全文标题行常带收尾句号（"CHAPTER I."），单独的句号
+    // 不是副标题；不放行会让整本公版书回退到按长度切章，章目失去意义
+    expect(isChapterHeading("CHAPTER I.")).toBe(true);
+    expect(isChapterHeading("CHAPTER II.")).toBe(true);
+    expect(isChapterHeading("Chapter 1.")).toBe(true);
+    expect(isChapterHeading("Chapter 1 …")).toBe(true);
+    expect(isChapterHeading("Chapter I.]")).toBe(true);
+    expect(isChapterHeading("第一章。")).toBe(true);
+    // 带正文词的仍不是标题（收尾句号不能救回长副标题）
+    expect(isChapterHeading("Chapter 1 was the best chapter of the whole book.")).toBe(false);
+    expect(isChapterHeading("Chapter 1 was the best.")).toBe(false);
+  });
+
+  it("splitTxtToChapters 回归：CHAPTER I. 不被缩写守卫吞掉（Issue #128）", () => {
+    // "CHAPTER I." 行尾的单字母 I 曾被 lineEndsSentence 当成首字母缩写
+    // （J. R. R.），下一行副标题被吸进标题行，第一章随之丢失
+    const text = [
+      "CHAPTER I.",
+      "Down the Rabbit-Hole",
+      "",
+      "Alice was beginning to get very tired.",
+      "",
+      "CHAPTER II.",
+      "The Pool of Tears",
+      "",
+      "Curiouser and curiouser!",
+    ].join("\n");
+    const chapters = splitTxtToChapters(text);
+    expect(chapters.map((c) => c.title)).toEqual(["CHAPTER I.", "CHAPTER II."]);
+    expect(chapters[0].paragraphs[0]).toBe("Down the Rabbit-Hole");
+    expect(chapters[0].paragraphs).toContain("Alice was beginning to get very tired.");
+    expect(chapters[1].paragraphs[0]).toBe("The Pool of Tears");
+  });
+
   it("splitTxtToChapters 回归：疑似标题的正文段落不丢失、不串章", () => {
     const text = [
       "第 1 章 开始",
