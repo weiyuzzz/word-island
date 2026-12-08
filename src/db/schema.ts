@@ -104,18 +104,24 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const sessions = pgTable("sessions", {
-  token: text("token").primaryKey(),
-  userId: integer("user_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-  // 管理员二次验证（Issue #10）：服务端标志，记录该会话最近一次通过密码
-  // 二次确认的时间。NULL = 未验证。客户端 cookie 里只有随机会话 token，
-  // 验证状态本身不存在于客户端，因此无法伪造；登出删除会话行即失效。
-  adminVerifiedUntil: timestamp("admin_verified_until", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const sessions = pgTable(
+  "sessions",
+  {
+    // 会话 token 即主键（天然唯一；Issue #173 N8 所说的“token 加唯一索引”已由主键满足）
+    token: text("token").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    // 管理员二次验证（Issue #10）：服务端标志，记录该会话最近一次通过密码
+    // 二次确认的时间。NULL = 未验证。客户端 cookie 里只有随机会话 token，
+    // 验证状态本身不存在于客户端，因此无法伪造；登出删除会话行即失效。
+    adminVerifiedUntil: timestamp("admin_verified_until", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  // Issue #173 N8：按 userId 查会话（登录回收旧会话）与按 expiresAt 清理过期会话走索引
+  (t) => [index("sessions_user_idx").on(t.userId), index("sessions_expires_idx").on(t.expiresAt)],
+);
 
 // ---------- 学习数据（全部按 user_id 隔离，每个用户拥有独立的词库与进度副本） ----------
 
