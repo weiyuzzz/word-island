@@ -54,6 +54,7 @@ app 依赖 `migrate: service_completed_successfully`。非 Docker 部署在
 | `0016_amusing_bug` | Issue #174 测试基建 P3：`word_progress` 补 `(user_id, next_review_at)` 复合索引（待复习队列按用户查 + 按 `next_review_at` 过滤排序）。 |
 | `0017_must-change-password-173` | Issue #173 N12 存量弱口令一次性强制轮换：`users` 表中 `created_at < '2026-12-03 20:20:57+08'`（#22 修复 PR #89 合并时间）且未置位的账号一次性置 `must_change_password = true`，下次登录强制改密（执行路径复用 #22）。已知偏差：库里无密码变更记录，"未改过密"无法精确识别，#22 前创建、之后已改过强密码的账号也会被置位一次；不加新列、不改登录逻辑。 |
 
+| `0018_quiet_archive` | Issue #129 换一篇归档：新建 `article_delivery_replacements`（被换掉的投递行先归档再删，往期推荐文章区的数据源之一，与保留在 `article_deliveries` 里的往期投递合并展示）。 |
 有意保留的旧库差异（不处理，无害，见 0001 头部注释）：
 
 - `daily_stats.id`：旧版建表多出的自增主键列，代码从不读写，保留。
@@ -77,7 +78,7 @@ docker compose up -d --build
 docker compose ps
 docker compose exec db psql -U postgres -d app_db -c \
   "select count(*) from information_schema.tables where table_schema='public';"
-# 应为 33；再查 drizzle.__drizzle_migrations 应有 18 条记录（0000–0017）
+# 应为 34；再查 drizzle.__drizzle_migrations 应有 19 条记录（0000–0018）
 ```
 
 回滚：停掉 app，`psql -d app_db < backup-*.sql` 恢复（或恢复 pgdata 卷），

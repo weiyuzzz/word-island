@@ -137,7 +137,7 @@ describe("存量弱口令一次性强制轮换（#173 N12，迁移 0017）", () 
       resetMigrationsFlagForTest();
       await runMigrations();
 
-      expect(await migrationCount()).toBe(18);
+      expect(await migrationCount()).toBe(19);
       expect(await flagOf("legacy_default")).toBe(true);
       expect(await flagOf("legacy_6char")).toBe(true);
       expect(await flagOf("legacy_strong")).toBe(true);
@@ -149,7 +149,7 @@ describe("存量弱口令一次性强制轮换（#173 N12，迁移 0017）", () 
       // 幂等：再跑一次迁移，记录数与标志都不变。
       resetMigrationsFlagForTest();
       await runMigrations();
-      expect(await migrationCount()).toBe(18);
+      expect(await migrationCount()).toBe(19);
       expect(await flagOf("legacy_default")).toBe(true);
       expect(await flagOf("post22_user")).toBe(false);
     },
@@ -165,7 +165,7 @@ describe("存量弱口令一次性强制轮换（#173 N12，迁移 0017）", () 
 
       resetMigrationsFlagForTest();
       await runMigrations();
-      expect(await migrationCount()).toBe(18);
+      expect(await migrationCount()).toBe(19);
       expect(await flagOf("legacy_login")).toBe(true);
 
       // 旧默认密码仍可登录（口令本身没错），但返回须改密标志
