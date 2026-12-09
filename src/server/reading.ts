@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { articleDeliveries, articleHighlights, articleNotes, articles, decks, dictionaryEntries, players, words, wordProgress } from "@/db/schema";
+import { articleDeliveries, articleDeliveryReplacements, articleHighlights, articleNotes, articles, decks, dictionaryEntries, players, words, wordProgress } from "@/db/schema";
 import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { levelFromXp } from "@/lib/game/economy";
 import { BUILTIN_DECKS } from "@/data/vocabulary";
@@ -307,7 +307,6 @@ async function ensureSlot(uid: number, slot: ReadingSlot, today: string, extraEx
 
 export interface ReadingToday {
   today: DeliveryView[];
-  history: (DeliveryView & { deliverDate: string })[];
 }
 
 export async function getReadingToday(): Promise<ReadingToday> {
@@ -322,33 +321,14 @@ export async function getReadingToday(): Promise<ReadingToday> {
     if (!view) console.warn(`[reading] ${slot} 槽位无可用文章，返回空槽`);
     todayViews.push(view ?? emptySlot(slot));
   }
-  const historyRows = await db
-    .select({ d: articleDeliveries, a: articles })
-    .from(articleDeliveries)
-    .innerJoin(articles, eq(articles.id, articleDeliveries.articleId))
-    .where(and(eq(articleDeliveries.userId, uid), sql`${articleDeliveries.deliverDate} < ${today}`))
-    .orderBy(desc(articleDeliveries.id))
-    .limit(20);
-  return {
-    today: todayViews,
-    history: historyRows.map(({ d, a }) => ({
-      id: d.id,
-      slot: d.slot as ReadingSlot,
-      reason: d.reason,
-      status: d.status,
-      progressParagraph: d.progressParagraph,
-      readSeconds: d.readSeconds,
-      deliverDate: d.deliverDate,
-      article: toBrief(a),
-    })),
-  };
+  return { today: todayViews };
 }
 
 function emptySlot(slot: ReadingSlot): DeliveryView {
   return { id: 0, slot, reason: "", status: "empty", progressParagraph: 0, readSeconds: 0, article: { id: 0, title: "", author: "", source: "", topic: "", wordCount: 0, level: 0 } };
 }
 
-/** 换一篇：丢弃当前投递（未完成的），重新生成 */
+/** 换一篇：先把旧投递归档（Issue #129：被换掉的文章进往期推荐，不删除），再删行、重新生成 */
 export async function replaceDelivery(slot: ReadingSlot): Promise<DeliveryView> {
   const uid = await currentUserId();
   const today = dateKey();
@@ -357,11 +337,77 @@ export async function replaceDelivery(slot: ReadingSlot): Promise<DeliveryView> 
     .from(articleDeliveries)
     .where(and(eq(articleDeliveries.userId, uid), eq(articleDeliveries.slot, slot), eq(articleDeliveries.deliverDate, today)));
   if (existing?.status === "finished") throw new Error("已读完的文章不需要换");
-  if (existing) await db.delete(articleDeliveries).where(eq(articleDeliveries.id, existing.id));
+  if (existing) {
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(articleDeliveryReplacements)
+        .values({
+          userId: uid,
+          articleId: existing.articleId,
+          slot: existing.slot,
+          deliverDate: existing.deliverDate,
+          reason: existing.reason,
+        })
+        .onConflictDoNothing();
+      await tx.delete(articleDeliveries).where(eq(articleDeliveries.id, existing.id));
+    });
+  }
   // 把刚换掉的文章临时排除，避免又抽到同一篇
   const view = await ensureSlot(uid, slot, today, existing ? [existing.articleId] : []);
   if (!view) throw new Error("文章池没有更多合适的文章了，请先在后台抓取或导入");
   return view;
+}
+
+/** 往期推荐文章（Issue #129）：往期投递 + 被换掉的投递（归档表），按日期倒序，同一文章只留最新一条 */
+export interface PastRecommendedItem {
+  id: number;
+  article: ArticleBrief;
+  slot: ReadingSlot;
+  deliverDate: string;
+  status: string;
+  origin: "delivered" | "replaced";
+}
+
+export const PAST_RECOMMENDED_LIMIT = 20;
+
+export async function listPastRecommended(): Promise<PastRecommendedItem[]> {
+  const uid = await currentUserId();
+  const today = dateKey();
+  const [past, replaced] = await Promise.all([
+    db
+      .select({ d: articleDeliveries, a: articles })
+      .from(articleDeliveries)
+      .innerJoin(articles, eq(articles.id, articleDeliveries.articleId))
+      .where(and(eq(articleDeliveries.userId, uid), sql`${articleDeliveries.deliverDate} < ${today}`))
+      .orderBy(desc(articleDeliveries.id))
+      .limit(PAST_RECOMMENDED_LIMIT),
+    db
+      .select({ r: articleDeliveryReplacements, a: articles })
+      .from(articleDeliveryReplacements)
+      .innerJoin(articles, eq(articles.id, articleDeliveryReplacements.articleId))
+      .where(eq(articleDeliveryReplacements.userId, uid))
+      .orderBy(desc(articleDeliveryReplacements.id))
+      .limit(PAST_RECOMMENDED_LIMIT),
+  ]);
+  const items: PastRecommendedItem[] = [
+    ...past.map(({ d, a }) => ({ id: d.id, article: toBrief(a), slot: d.slot as ReadingSlot, deliverDate: d.deliverDate, status: d.status, origin: "delivered" as const })),
+    ...replaced.map(({ r, a }) => ({ id: r.id, article: toBrief(a), slot: r.slot as ReadingSlot, deliverDate: r.deliverDate, status: "replaced", origin: "replaced" as const })),
+  ];
+  // 日期倒序；同日先放被替换的（当天最新动作），再按 id 倒序。id 跨投递表/归档表两个命名空间，
+  // 只在同日同 origin 时作平局比较，不跨 origin 比大小。
+  items.sort((x, y) => {
+    if (x.deliverDate !== y.deliverDate) return x.deliverDate < y.deliverDate ? 1 : -1;
+    if (x.origin !== y.origin) return x.origin === "replaced" ? -1 : 1;
+    return y.id - x.id;
+  });
+  const seen = new Set<number>();
+  return items
+    .filter((it) => {
+      if (seen.has(it.article.id)) return false;
+      seen.add(it.article.id);
+      return true;
+    })
+    .slice(0, PAST_RECOMMENDED_LIMIT);
 }
 
 // ---------- 阅读器 ----------
