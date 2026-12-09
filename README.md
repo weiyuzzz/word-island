@@ -213,7 +213,7 @@ src/
 - 集成测试**不会碰开发数据库**：Vitest 会把 `DATABASE_URL` 的库名替换为 `<库名>_test`（如 `app_db_test`，也可用 `TEST_DATABASE_URL` 显式指定），并拒绝连接非 `_test` 后缀的库。首次运行测试会自动执行 drizzle 迁移建表并播种，测试数据只写在测试库里。
 - 本地访问请用 `localhost` 而不是 `127.0.0.1`，否则 Next.js dev 会拦截 HMR 的跨域 WebSocket，导致页面交互失效。
 - 若本机配了系统代理，`curl` 访问本地服务需要 `curl --noproxy '*' http://localhost:3000/api/health`。
-- 门禁状态以 CI 为准：[GitHub Actions](https://github.com/weiyuzzz/word-island/actions)（unit / integration / docker 三个 job 须全绿）。本地 2026-12-09 验证：`npm run typecheck`、`npm run lint`、`npm run build` 与 `npx vitest run`（748 个测试）全部通过；历史模板里的 React 19 hook 规则报错已一并修正（含学习页答完一题后未回到答题态导致后续题目无法点击的问题）。
+- 门禁状态以 CI 为准：[GitHub Actions](https://github.com/weiyuzzz/word-island/actions)（unit / integration / docker 三个 job 须全绿）。本地 2026-12-09 验证：`npm run typecheck`、`npm run lint`、`npm run build` 与 `npx vitest run`（全量测试）全部通过；历史模板里的 React 19 hook 规则报错已一并修正（含学习页答完一题后未回到答题态导致后续题目无法点击的问题）。
 
 ## 备份与恢复
 
