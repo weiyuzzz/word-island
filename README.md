@@ -132,7 +132,7 @@ npm run dev
 | `npm start` | 启动生产服务器（需先 build） |
 | `npm run typecheck` | TypeScript 类型检查 |
 | `npm run lint` | ESLint |
-| `npx vitest run` | 运行全部测试（101 个，2026-11-30 实测全过；含 6 个 Canvas 几何 + 16 个低多边形 3D 单测） |
+| `npx vitest run` | 运行全部测试（总数以 CI 为准；含 6 个 Canvas 几何 + 16 个低多边形 3D 单测） |
 | `npm run db:migrate` | 执行 `drizzle/` 下的全部迁移（建表 / 改表唯一途径） |
 | `npm run db:generate` | 改完 `src/db/schema.ts` 后生成新迁移 |
 
