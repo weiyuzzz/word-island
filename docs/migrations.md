@@ -52,6 +52,7 @@ app 依赖 `migrate: service_completed_successfully`。非 Docker 部署在
 | `0014_steady_kabuki` | Issue #128 系统书同名唯一：`books` 新增部分唯一索引 `books_system_title_uidx`（`title`，仅 `user_id IS NULL AND source='system'` 的行），并发重跑种子 / 两人同时推同名书时由索引兜底，冲突按“已在架”处理。 |
 | `0015_sessions-index-173` | Issue #173 安全加固收尾：`sessions` 补 `userId` / `expiresAt` 索引（`token` 已是主键，无需再加）。 |
 | `0016_amusing_bug` | Issue #174 测试基建 P3：`word_progress` 补 `(user_id, next_review_at)` 复合索引（待复习队列按用户查 + 按 `next_review_at` 过滤排序）。 |
+| `0017_must-change-password-173` | Issue #173 N12 存量弱口令一次性强制轮换：`users` 表中 `created_at < '2026-12-03 20:20:57+08'`（#22 修复 PR #89 合并时间）且未置位的账号一次性置 `must_change_password = true`，下次登录强制改密（执行路径复用 #22）。已知偏差：库里无密码变更记录，"未改过密"无法精确识别，#22 前创建、之后已改过强密码的账号也会被置位一次；不加新列、不改登录逻辑。 |
 
 有意保留的旧库差异（不处理，无害，见 0001 头部注释）：
 
@@ -76,7 +77,7 @@ docker compose up -d --build
 docker compose ps
 docker compose exec db psql -U postgres -d app_db -c \
   "select count(*) from information_schema.tables where table_schema='public';"
-# 应为 33；再查 drizzle.__drizzle_migrations 应有 17 条记录（0000–0016）
+# 应为 33；再查 drizzle.__drizzle_migrations 应有 18 条记录（0000–0017）
 ```
 
 回滚：停掉 app，`psql -d app_db < backup-*.sql` 恢复（或恢复 pgdata 卷），
