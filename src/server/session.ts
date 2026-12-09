@@ -2,7 +2,7 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { db } from "@/db";
 import { sessions, users } from "@/db/schema";
-import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, ne } from "drizzle-orm";
 import { checkAdminConfirmRateLimit, isProxyTrusted, recordAdminConfirmFailure, resetAdminConfirmFailures } from "./rate-limit";
 
 export const SESSION_COOKIE = "wi_session";
@@ -166,6 +166,30 @@ export async function destroySession(): Promise<void> {
   jar.delete(SESSION_COOKIE);
   // 会话行已删，服务端二次验证标志随之失效；顺带清理老客户端的遗留 gate cookie
   jar.delete(LEGACY_ADMIN_GATE_COOKIE);
+}
+
+/**
+ * Issue #167：删除某用户除当前会话外的全部会话（自改密吊销）。
+ * 当前会话 token 从请求上下文取（cookie / 测试注入）；无 token 时不删任何
+ * 会话——宁可漏删，不可误删。删之前先确认该会话行仍存在且属于该用户
+ * （未过期）：currentUserId 校验通过后、revoke 执行前，当前会话可能已被
+ * 另一标签页登出或管理员重置删掉，此时 token 已不在库中，直接删会误删该
+ * 用户这期间新登录的会话。executor 供 changePassword 把密码更新与吊销包
+ * 进同一事务（见 auth.ts）。
+ */
+export async function revokeOtherSessions(
+  userId: number,
+  executor: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0] = db,
+): Promise<void> {
+  const token = await currentSessionToken();
+  if (!token) return;
+  const [current] = await executor
+    .select({ token: sessions.token })
+    .from(sessions)
+    .where(and(eq(sessions.token, token), eq(sessions.userId, userId), gt(sessions.expiresAt, new Date())))
+    .limit(1);
+  if (!current) return;
+  await executor.delete(sessions).where(and(eq(sessions.userId, userId), ne(sessions.token, token)));
 }
 
 /** 当前会话 token：测试环境没有 HTTP 请求上下文时可用测试注入（见 test-session.ts） */

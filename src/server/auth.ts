@@ -31,7 +31,7 @@ import { INITIAL_CABIN_SLOT } from "@/lib/game/buildings";
 import { levelFromXp } from "@/lib/game/economy";
 import { normalizeWord } from "@/lib/utils";
 import { prefetchAudioInBackground } from "./audio";
-import { createSession, currentUserId, hashPassword, requireAdminGate, runDummyPasswordCheck, verifyPassword } from "./session";
+import { createSession, currentUserId, hashPassword, requireAdminGate, revokeOtherSessions, runDummyPasswordCheck, verifyPassword } from "./session";
 import { checkLoginRateLimit, checkRegisterRateLimit, recordLoginFailure, resetLoginFailures } from "./rate-limit";
 import { ensureSeeded } from "./player";
 
@@ -224,8 +224,8 @@ export async function registerAndLogin(
  * 自行修改密码（Issue #22）：供带 mustChangePassword 标志的用户首次登录后
  * 改密，也供普通用户主动改密。校验当前密码（防会话被盗后直接改密），新密
  * 码至少 8 位且与当前密码不同；成功后清除改密标志。
- * 注意：与 adminResetPassword 不同，这里不踢掉其它会话——旧密码已失效，
- * 其它会话都属于本人；改密后当前会话继续有效。
+ * Issue #167：与 adminResetPassword 不同，这里只踢掉其它会话——改密后删除
+ * 除当前会话外的全部会话（会话泄露后改密能止血），当前会话继续有效。
  */
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
   const userId = await currentUserId({ allowPendingPasswordChange: true });
@@ -234,10 +234,15 @@ export async function changePassword(currentPassword: string, newPassword: strin
   const [row] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).limit(1);
   if (!row || !verifyPassword(currentPassword, row.passwordHash)) throw new Error("当前密码不正确");
   if (currentPassword === newPassword) throw new Error("新密码不能与当前密码相同");
-  await db
-    .update(users)
-    .set({ passwordHash: hashPassword(newPassword), mustChangePassword: false })
-    .where(eq(users.id, userId));
+  // Issue #167：密码更新与吊销其它会话包进同一事务——删会话失败时密码也不
+  // 改，避免用户看到“改密失败”但密码其实已改、旧密码重试又报“当前密码不正确”。
+  await db.transaction(async (tx) => {
+    await tx
+      .update(users)
+      .set({ passwordHash: hashPassword(newPassword), mustChangePassword: false })
+      .where(eq(users.id, userId));
+    await revokeOtherSessions(userId, tx);
+  });
 }
 
 // ---------- 后台管理 ----------

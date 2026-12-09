@@ -23,29 +23,35 @@ function progressPct(b: BookBrief): number {
   return Math.min(99, Math.round((p.chapterIndex / b.totalChapters) * 100));
 }
 
-function arrayBufferToBase64(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf);
-  let bin = "";
-  const CHUNK = 0x8000;
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-  }
-  return btoa(bin);
-}
-
 export function BookshelfView({ initial, imported }: { initial: BookBrief[]; imported: UserArticleBrief[] }) {
   const router = useRouter();
   const toast = useToast();
   const [showForm, setShowForm] = useState(false);
-  const [title, setTitle] = useState("");
-  const [author, setAuthor] = useState("");
-  const [format, setFormat] = useState<"txt" | "epub">("txt");
-  const [text, setText] = useState("");
-  const [epubBase64, setEpubBase64] = useState("");
-  const [fileName, setFileName] = useState("");
-  const [creating, setCreating] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+
+  // ---------- 用户导入英文书（Issue #127）：一次最多 3 本，单本 ≤50MB ----------
+  // 与 src/server/books.ts 的同名常量同值；改动时两边同步（客户端组件不能直接
+  // import 服务端模块的常量值，只能 import 类型）。
+  const MAX_BOOKS_PER_IMPORT = 3;
+  const MAX_BOOK_FILE_BYTES = 50 * 1024 * 1024;
+  interface PendingBookFile {
+    key: string;
+    file: File;
+    title: string;
+    author: string;
+  }
+  const [pendingFiles, setPendingFiles] = useState<PendingBookFile[]>([]);
+  const [importResults, setImportResults] = useState<
+    { filename: string; ok: boolean; bookId?: number; title?: string; chapterCount?: number; error?: string }[] | null
+  >(null);
+  const [importingBooks, setImportingBooks] = useState(false);
+  const bookFileRef = useRef<HTMLInputElement>(null);
+
+  // ---------- 粘贴 TXT 全文上架（单本，沿用 createBookAction） ----------
+  const [pasteTitle, setPasteTitle] = useState("");
+  const [pasteAuthor, setPasteAuthor] = useState("");
+  const [pasteText, setPasteText] = useState("");
+  const [pasteCreating, setPasteCreating] = useState(false);
 
   // ---------- 用户导入文章（Issue #125） ----------
   const [showImport, setShowImport] = useState(false);
@@ -118,45 +124,93 @@ export function BookshelfView({ initial, imported }: { initial: BookBrief[]; imp
     }
   };
 
-  const onFile = async (file: File | undefined) => {
-    if (!file) return;
-    setFileName(file.name);
-    if (file.name.toLowerCase().endsWith(".epub")) {
-      setFormat("epub");
-      setEpubBase64(arrayBufferToBase64(await file.arrayBuffer()));
-      setText("");
-    } else {
-      setFormat("txt");
-      setText(await file.text());
-      setEpubBase64("");
+  const onBookFiles = (list: FileList | null) => {
+    if (!list) return;
+    const picked = [...list];
+    const bad = picked.filter((f) => !/\.(txt|epub)$/i.test(f.name));
+    if (bad.length > 0) {
+      toast({ kind: "error", title: "只支持 .txt / .epub 文件", description: bad.map((f) => f.name).join("、") });
     }
-    if (!title.trim()) setTitle(file.name.replace(/\.(txt|epub)$/i, ""));
+    const over = picked.filter((f) => f.size > MAX_BOOK_FILE_BYTES);
+    if (over.length > 0) {
+      toast({ kind: "error", title: "文件过大（单本最多 50MB）", description: over.map((f) => f.name).join("、") });
+    }
+    const ok = picked.filter((f) => /\.(txt|epub)$/i.test(f.name) && f.size <= MAX_BOOK_FILE_BYTES);
+    if (ok.length === 0) return;
+    const merged: PendingBookFile[] = [
+      ...pendingFiles,
+      ...ok.map((f) => ({
+        key: `${f.name}-${f.size}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        file: f,
+        title: f.name.replace(/\.(txt|epub)$/i, ""),
+        author: "",
+      })),
+    ];
+    if (merged.length > MAX_BOOKS_PER_IMPORT) {
+      toast({ kind: "error", title: "一次最多导入 3 本书", description: "已保留前 3 本" });
+      setPendingFiles(merged.slice(0, MAX_BOOKS_PER_IMPORT));
+    } else {
+      setPendingFiles(merged);
+    }
   };
 
-  const create = async () => {
-    if (!title.trim()) {
+  const importBooks = async () => {
+    if (pendingFiles.length === 0) {
+      toast({ kind: "error", title: "请先选择 .txt / .epub 文件" });
+      return;
+    }
+    setImportingBooks(true);
+    try {
+      const form = new FormData();
+      for (const p of pendingFiles) form.append("file", p.file);
+      form.append(
+        "meta",
+        JSON.stringify(pendingFiles.map((p) => ({ title: p.title.trim() || undefined, author: p.author.trim() || undefined }))),
+      );
+      const res = await fetch("/api/books/import", { method: "POST", body: form });
+      const body = (await res.json().catch(() => null)) as {
+        ok: boolean;
+        results?: { filename: string; ok: boolean; bookId?: number; title?: string; chapterCount?: number; error?: string }[];
+        error?: string;
+      } | null;
+      if (!res.ok || !body?.ok) {
+        toast({ kind: "error", title: "导入失败", description: body?.error ?? `请求失败（${res.status}）` });
+        return;
+      }
+      const results = body.results ?? [];
+      setImportResults(results);
+      const okCount = results.filter((r) => r.ok).length;
+      if (okCount > 0) {
+        toast({ kind: "success", title: `已上架 ${okCount} 本` });
+        router.refresh();
+      }
+      // 成功的从待导入里去掉，失败的留着改后重试（results 与发送顺序一一对应）
+      setPendingFiles((prev) => prev.filter((_, i) => !results[i]?.ok));
+    } finally {
+      setImportingBooks(false);
+    }
+  };
+
+  const createFromPaste = async () => {
+    if (!pasteTitle.trim()) {
       toast({ kind: "error", title: "请先填书名" });
       return;
     }
-    const content = format === "epub" ? epubBase64 : text;
-    if (!content.trim()) {
-      toast({ kind: "error", title: format === "epub" ? "请先选择一个 .epub 文件" : "请先粘贴或上传 TXT 文本" });
+    if (!pasteText.trim()) {
+      toast({ kind: "error", title: "请先粘贴 TXT 全文" });
       return;
     }
-    setCreating(true);
-    const res = await createBookAction({ title: title.trim(), author: author.trim() || undefined, format, content });
-    setCreating(false);
+    setPasteCreating(true);
+    const res = await createBookAction({ title: pasteTitle.trim(), author: pasteAuthor.trim() || undefined, format: "txt", content: pasteText });
+    setPasteCreating(false);
     if (!res.ok) {
       toast({ kind: "error", title: "创建失败", description: res.error });
       return;
     }
     toast({ kind: "success", title: `已上架，共 ${res.data.chapterCount} 章` });
-    setShowForm(false);
-    setTitle("");
-    setAuthor("");
-    setText("");
-    setEpubBase64("");
-    setFileName("");
+    setPasteTitle("");
+    setPasteAuthor("");
+    setPasteText("");
     router.refresh();
   };
 
@@ -184,39 +238,112 @@ export function BookshelfView({ initial, imported }: { initial: BookBrief[]; imp
       </div>
 
       {showForm && (
-        <div className="mb-6 space-y-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-soft">
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="书名（必填）"
-            className="w-full rounded-2xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none transition focus:border-ocean-400"
-          />
-          <input
-            value={author}
-            onChange={(e) => setAuthor(e.target.value)}
-            placeholder="作者（可选）"
-            className="w-full rounded-2xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none transition focus:border-ocean-400"
-          />
-          <div className="flex items-center gap-2">
-            <input ref={fileRef} type="file" accept=".txt,.epub" className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
-            <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
-              选择 .txt / .epub 文件
-            </Button>
-            {fileName && <span className="truncate text-xs text-slate-500">{fileName}</span>}
+        <div className="mb-6 space-y-4 rounded-2xl border border-slate-100 bg-white p-4 shadow-soft">
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <input
+                ref={bookFileRef}
+                type="file"
+                accept=".txt,.epub"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  onBookFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <Button size="sm" variant="secondary" disabled={importingBooks} onClick={() => bookFileRef.current?.click()}>
+                选择 .txt / .epub 文件
+              </Button>
+              <span className="text-xs text-slate-500">一次最多 3 本，单本 ≤50MB；EPUB 按原书章节结构，TXT 自动切章。仅本人可见。</span>
+            </div>
+            {pendingFiles.map((p, i) => (
+              <div key={p.key} className="space-y-2 rounded-2xl bg-slate-50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-sm font-medium">{p.file.name}</span>
+                  <span className="shrink-0 text-xs text-slate-500">{(p.file.size / 1024).toFixed(0)} KB</span>
+                  <button
+                    onClick={() => setPendingFiles((prev) => prev.filter((_, j) => j !== i))}
+                    className="shrink-0 rounded-lg px-2 py-1 text-xs text-slate-400 transition hover:bg-coral-50 hover:text-coral-600"
+                  >
+                    移除
+                  </button>
+                </div>
+                <input
+                  value={p.title}
+                  maxLength={300}
+                  onChange={(e) => setPendingFiles((prev) => prev.map((q, j) => (j === i ? { ...q, title: e.target.value } : q)))}
+                  placeholder="书名（必填，默认用文件名）"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-ocean-400"
+                />
+                <input
+                  value={p.author}
+                  maxLength={200}
+                  onChange={(e) => setPendingFiles((prev) => prev.map((q, j) => (j === i ? { ...q, author: e.target.value } : q)))}
+                  placeholder="作者（可选，EPUB 默认读原书作者）"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-ocean-400"
+                />
+              </div>
+            ))}
+            {pendingFiles.length > 0 && (
+              <Button className="w-full" loading={importingBooks} onClick={() => void importBooks()}>
+                导入 {pendingFiles.length} 本
+              </Button>
+            )}
+            {importResults && (
+              <ul className="space-y-1.5">
+                {importResults.map((r, i) => (
+                  <li key={`${r.filename}-${i}`} className="text-sm">
+                    {r.ok ? (
+                      <span>
+                        「{r.title}」已上架，共 {r.chapterCount} 章
+                        {r.bookId !== undefined && (
+                          <>
+                            {" "}
+                            <Link href={`/books/${r.bookId}`} className="text-ocean-600 hover:underline">
+                              去读
+                            </Link>
+                          </>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="text-coral-600">
+                        「{r.filename}」导入失败：{r.error}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          {format === "txt" && (
-            <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="或直接粘贴 TXT 全文（有“第 X 章”标题按标题切章，无标题按长度切章）"
-              rows={8}
-              className="w-full resize-y rounded-2xl border border-slate-200 px-3.5 py-3 text-sm outline-none transition focus:border-ocean-400"
-            />
-          )}
-          {format === "epub" && <p className="text-xs text-slate-500">EPUB 按原书 spine 章节结构切章，标题与顺序保持不变。</p>}
-          <Button className="w-full" loading={creating} onClick={() => void create()}>
-            上架
-          </Button>
+
+          <div className="border-t border-slate-100 pt-4">
+            <p className="mb-3 text-xs text-slate-500">或粘贴 TXT 全文（单本）：</p>
+            <div className="space-y-3">
+              <input
+                value={pasteTitle}
+                onChange={(e) => setPasteTitle(e.target.value)}
+                placeholder="书名（必填）"
+                className="w-full rounded-2xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none transition focus:border-ocean-400"
+              />
+              <input
+                value={pasteAuthor}
+                onChange={(e) => setPasteAuthor(e.target.value)}
+                placeholder="作者（可选）"
+                className="w-full rounded-2xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none transition focus:border-ocean-400"
+              />
+              <textarea
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                placeholder="粘贴 TXT 全文（有“第 X 章”标题按标题切章，无标题按长度切章）"
+                rows={8}
+                className="w-full resize-y rounded-2xl border border-slate-200 px-3.5 py-3 text-sm outline-none transition focus:border-ocean-400"
+              />
+              <Button className="w-full" loading={pasteCreating} onClick={() => void createFromPaste()}>
+                上架
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 

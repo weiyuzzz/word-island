@@ -11,6 +11,7 @@ import { analyzeSentence } from "./ai";
 import { getCachedExamples } from "./examples";
 import type { WordExample } from "@/lib/types";
 import { checkAiDailyQuota, refundAiDailyQuota } from "./rate-limit";
+import { sanitizeIngestError } from "./reading-source";
 import { bumpDaily, ensureSeeded, lockPlayer, snapshot } from "./player";
 import { currentUserId } from "./session";
 
@@ -300,7 +301,8 @@ async function ensureSlot(uid: number, slot: ReadingSlot, today: string, extraEx
     if (slot === "broad") return await generateBroad(uid, today, extraExclude);
     return await generateNews(uid, today, extraExclude);
   } catch (e) {
-    console.error(`[reading] 生成 ${slot} 推送失败`, e);
+    // Issue #173 N13：日志脱敏——与 reading-source.ts 其余日志一致，只记脱敏摘要
+    console.error(`[reading] 生成 ${slot} 推送失败`, sanitizeIngestError(e));
     return null;
   }
 }
