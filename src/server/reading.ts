@@ -195,7 +195,7 @@ async function generateDeep(uid: number, today: string, extraExclude: number[] =
     .select({ key: words.wordKey, first: wordProgress.firstLearnedAt })
     .from(words)
     .innerJoin(wordProgress, eq(wordProgress.wordId, words.id))
-    .where(and(eq(words.userId, uid), inArray(wordProgress.status, ["learning", "review"])));
+    .where(and(eq(words.userId, uid), eq(wordProgress.userId, uid), inArray(wordProgress.status, ["learning", "review"])));
   const sevenDaysAgo = Date.now() - 7 * 24 * 3600 * 1000;
 
   // 遗忘笔记的主题 → 优先在相关主题的文章里复现
