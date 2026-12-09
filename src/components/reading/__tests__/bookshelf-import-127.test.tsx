@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Issue #127：书架「上架新书」批量导入表单。
+ * Issue #127：书架「导入我的书」批量导入表单。
  * 客户端守卫：一次最多 3 本、只收 .txt/.epub、单本 ≤50MB；
  * 提交走 POST /api/books/import（FormData：file + meta），逐本结果渲染，
  * 成功的从待导入里去掉，失败的留着重试。
@@ -43,7 +43,7 @@ function renderView() {
 }
 
 function openForm(container: HTMLElement) {
-  fireEvent.click(screen.getByRole("button", { name: "上架新书" }));
+  fireEvent.click(screen.getByRole("button", { name: "导入我的书" }));
   const input = container.querySelector('input[accept=".txt,.epub"]') as HTMLInputElement;
   expect(input).not.toBeNull();
   return input;

@@ -501,6 +501,33 @@ export const articleDeliveries = pgTable(
   (t) => [uniqueIndex("article_deliveries_user_slot_date_idx").on(t.userId, t.slot, t.deliverDate)],
 );
 
+/**
+ * Issue #129：被「换一篇」换掉的投递归档（往期推荐文章区的数据源之一）。
+ * replaceDelivery 不再直接丢弃旧投递行：先把旧行抄进这里，再删投递行、生成新投递。
+ * 往期投递（deliverDate < today）本身保留在 article_deliveries 里，两者合并即往期推荐。
+ */
+export const articleDeliveryReplacements = pgTable(
+  "article_delivery_replacements",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id"),
+    articleId: integer("article_id")
+      .notNull()
+      .references(() => articles.id, { onDelete: "cascade" }),
+    slot: text("slot").notNull(), // deep | broad | news（被换掉时的槽位）
+    deliverDate: text("deliver_date").notNull(), // YYYY-MM-DD（被换掉时的投递日）
+    reason: text("reason").notNull().default(""),
+    replacedAt: timestamp("replaced_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("article_delivery_replacements_user_date_idx").on(t.userId, t.deliverDate),
+    // 同一用户同一天同一槽位同一文章只归档一次：并发「换一篇」两路同时读到旧行时，
+    // 归档插入以该索引为冲突目标做 onConflictDoNothing，不产生重复归档行。
+    uniqueIndex("article_delivery_replacements_user_article_slot_date_idx").on(t.userId, t.articleId, t.slot, t.deliverDate),
+  ],
+);
+
 /** 划词高亮（纯视觉标记） */
 export const articleHighlights = pgTable(
   "article_highlights",

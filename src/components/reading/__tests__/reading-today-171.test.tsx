@@ -38,7 +38,6 @@ const initial: ReadingToday = {
       article: { id: 11, title: "测试文章标题", author: "Tester", source: "manual", topic: "测试", wordCount: 440, level: 2 },
     },
   ],
-  history: [],
 };
 
 describe("ReadingTodayView 奖励数由服务端传入（Issue #171 FE-7）", () => {

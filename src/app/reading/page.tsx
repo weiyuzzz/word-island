@@ -3,7 +3,7 @@ import { BookshelfView } from "@/components/reading/bookshelf-view";
 import { ReadingTabs, type ReadingTab } from "@/components/reading/reading-tabs";
 import { ReadingTodayView } from "@/components/reading/reading-today";
 import { listBooks } from "@/server/books";
-import { getReadingToday, READING_REWARD } from "@/server/reading";
+import { getReadingToday, listPastRecommended, READING_REWARD } from "@/server/reading";
 import { listUserArticles } from "@/server/user-articles";
 
 export const dynamic = "force-dynamic";
@@ -28,8 +28,8 @@ async function ArticlesTab() {
 }
 
 async function BookshelfTab() {
-  const [initial, imported] = await Promise.all([listBooks(), listUserArticles()]);
-  return <BookshelfView initial={initial} imported={imported} />;
+  const [initial, imported, pastRecommended] = await Promise.all([listBooks(), listUserArticles(), listPastRecommended()]);
+  return <BookshelfView initial={initial} imported={imported} pastRecommended={pastRecommended} />;
 }
 
 export default async function ReadingPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {

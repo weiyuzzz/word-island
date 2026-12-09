@@ -56,7 +56,7 @@
 | --- | --- |
 | 框架 | Next.js 16.2.6（App Router / Turbopack，页面均为动态渲染） |
 | UI | React 19.2.6、Tailwind CSS 4、lucide-react、recharts |
-| 数据 | PostgreSQL 16、Drizzle ORM 0.45.2、`pg`、33 张表 |
+| 数据 | PostgreSQL 16、Drizzle ORM 0.45.2、`pg`、34 张表 |
 | 测试 | Vitest 5（集成测试连接独立的 `<库名>_test` 测试库） |
 | 语言 | TypeScript 5.9 / ESLint 9 |
 
@@ -166,7 +166,7 @@ src/
 │   ├── types.ts  utils.ts
 │   └── __tests__/
 ├── data/                 # 内置词库、区域/怪物/NPC 配置
-└── db/schema.ts          # Drizzle 表结构（33 张表）
+└── db/schema.ts          # Drizzle 表结构（34 张表）
 ```
 
 ## 三种呈现模式
