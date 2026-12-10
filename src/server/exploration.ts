@@ -24,6 +24,7 @@ import { pickRandom, shuffle } from "@/lib/utils";
 import { getPlayer, lockPlayer, snapshot, type DbExecutor, type PlayerRow, type Tx } from "./player";
 import { currentUserId } from "./session";
 import { bumpQuest, getQuestViews, unlockQuestsForNpc } from "./quests";
+import { assertLegacyGameWritable } from "./legacy-game";
 
 type WordRow = typeof words.$inferSelect;
 type ProgressRow = typeof wordProgress.$inferSelect;
@@ -451,6 +452,7 @@ export async function getActiveExpedition(): Promise<ExpeditionView | null> {
 
 export async function startExploration(regionKey: string, useTea = false): Promise<ExpeditionView> {
   const uid = await currentUserId();
+  assertLegacyGameWritable();
   const region = getRegion(regionKey);
   if (!region) throw new Error("区域不存在");
   // #169 C-9：只查解锁状态，不跑全量 getMapState()（约 10 次查询只为取 unlocked）
@@ -526,6 +528,7 @@ export interface ResolveInput {
 
 export async function resolveEvent(input: ResolveInput): Promise<EventResult> {
   const uid = await currentUserId();
+  assertLegacyGameWritable();
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(explorationEvents).where(eq(explorationEvents.eventKey, input.eventKey)).for("update");
     if (!row) throw new Error("事件不存在");
@@ -809,6 +812,7 @@ function buildResult(input: BuildResultInput): EventResult {
 
 export async function finishExploration(explorationId: number): Promise<ExpeditionSummary> {
   const uid = await currentUserId();
+  assertLegacyGameWritable();
   return db.transaction(async (tx) => {
     const [run] = await tx.select().from(explorations).where(and(eq(explorations.id, explorationId), eq(explorations.userId, uid))).for("update");
     if (!run) throw new Error("探索不存在");

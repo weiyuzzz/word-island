@@ -1,7 +1,7 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
-import { explorationEvents, explorations, inventory, regionProgress, users, wordProgress, words } from "@/db/schema";
+import { dailyStats, explorationEvents, explorations, inventory, islandRaids, players, regionProgress, reviewLogs, studySessions, users, wordProgress, words } from "@/db/schema";
 import { createUserAccount } from "../auth";
 import { ensureSeeded, resetSeededFlagForTest } from "../player";
 import { __setUserForTest } from "../test-session";
@@ -10,6 +10,8 @@ import { buyItem, claimQuest, getQuestViews, getShopState } from "../quests";
 import { getGarden } from "../garden";
 import { getWords } from "../vocab";
 import type { EventPayload } from "@/lib/game/model";
+import { ensureTodayRaid, getRaidDetail, resolveRaidWave } from "../island-raid";
+import { createSession, submitAnswer } from "../study";
 
 async function resetDb() {
   // 测试库可能还没有表（首次运行），先建表再清空
@@ -59,6 +61,45 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
     }
     return finishExploration(run.id);
   }
+
+  it("归档旧探索与守岛后，旧客户端不能写入学习进度或修改历史资产", async () => {
+    const [user] = await db.select().from(users);
+    const { eventKey } = await startBeachAndAnswerFirst();
+    const [run] = await db.select().from(explorations);
+    const raid = await ensureTodayRaid(user.id);
+    expect(raid).not.toBeNull();
+    const snapshot = async () => ({
+      players: await db.select().from(players).orderBy(players.id),
+      words: await db.select().from(wordProgress).orderBy(wordProgress.id),
+      reviews: await db.select().from(reviewLogs).orderBy(reviewLogs.id),
+      daily: await db.select().from(dailyStats).orderBy(dailyStats.date),
+      items: await db.select().from(inventory).orderBy(inventory.id),
+      runs: await db.select().from(explorations).orderBy(explorations.id),
+      raids: await db.select().from(islandRaids).orderBy(islandRaids.id),
+    });
+    const before = await snapshot();
+
+    vi.stubEnv("WORD_ISLAND_GAME_ARCHIVE", "true");
+    try {
+      await expect(startExploration("beach", true)).rejects.toThrow("旧版玩法已归档");
+      await expect(resolveEvent({ eventKey, questionIndex: 1, answer: "stale", responseMs: 200 })).rejects.toThrow("旧版玩法已归档");
+      await expect(finishExploration(run.id)).rejects.toThrow("旧版玩法已归档");
+      await expect(resolveRaidWave(raid!.id, 0, 0)).rejects.toThrow("旧版玩法已归档");
+      expect(await ensureTodayRaid(user.id)).toBeNull();
+      expect(await getRaidDetail(raid!.id)).toMatchObject({ id: raid!.id, wavesResolved: 0 });
+      expect(await snapshot()).toEqual(before);
+
+      const session = await createSession({ kind: "mixed", deckId: null, size: 5 });
+      const [stored] = await db.select().from(studySessions).where(eq(studySessions.id, session.id));
+      const answer = await submitAnswer({
+        sessionId: session.id, index: 0, answer: stored.questions[0].correct, responseMs: 1200, usedHint: false,
+      });
+      expect(answer.correct).toBe(true);
+      expect((await db.select().from(reviewLogs).where(eq(reviewLogs.sessionId, session.id)))).toHaveLength(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("区域解锁、探索生成、答题战斗与防重复发奖", async () => {
     const map = await getMapState();

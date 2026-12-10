@@ -7,6 +7,7 @@ import type { AchievementView, DailyTaskView } from "@/lib/types";
 import { dateKey } from "@/lib/utils";
 import { bumpDaily, getTodayStats, grantRewards, lockPlayer, snapshot, type DbExecutor, type Tx } from "./player";
 import { currentUserId } from "./session";
+import { legacyGameArchived } from "./legacy-game";
 
 export async function getDailyTasks(executor: DbExecutor, userId: number, dailyGoal: number, today: string = dateKey()): Promise<DailyTaskView[]> {
   const stats = await getTodayStats(executor, userId, today);
@@ -95,10 +96,11 @@ async function buildContext(tx: Tx, userId: number, extra: Partial<AchievementCo
 }
 
 /** 检查并解锁成就；奖励即时发放（插入成功才发放，避免重复） */
-export async function checkAchievements(tx: Tx, userId: number, extra: Partial<AchievementContext> = {}): Promise<AchievementView[]> {
+export async function checkAchievements(tx: Tx, userId: number, extra: Partial<AchievementContext> = {}, domain: "study" | "island" = "study"): Promise<AchievementView[]> {
+  const archived = legacyGameArchived();
   const unlockedRows = await tx.select({ key: achievements.key }).from(achievements).where(eq(achievements.userId, userId));
   const unlocked = new Set(unlockedRows.map((r) => r.key));
-  const pending = ACHIEVEMENTS.filter((a) => !unlocked.has(a.key));
+  const pending = ACHIEVEMENTS.filter((a) => !unlocked.has(a.key) && (!archived || (a.domain ?? "study") === domain));
   if (pending.length === 0) return [];
   const ctx = await buildContext(tx, userId, extra);
   const results: AchievementView[] = [];
@@ -107,14 +109,17 @@ export async function checkAchievements(tx: Tx, userId: number, extra: Partial<A
     if (!def.check(ctx)) continue;
     const inserted = await tx.insert(achievements).values({ userId, key: def.key }).onConflictDoNothing().returning();
     if (inserted.length === 0) continue;
-    await grantRewards(tx, player.id, def.reward.coins, def.reward.xp);
-    await bumpDaily(tx, userId, dateKey(), { coinsEarned: def.reward.coins, xpEarned: def.reward.xp });
+    const xp = archived && domain === "island" ? 0 : def.reward.xp;
+    await grantRewards(tx, player.id, def.reward.coins, xp);
+    if (!archived || domain === "study") {
+      await bumpDaily(tx, userId, dateKey(), { coinsEarned: def.reward.coins, xpEarned: xp });
+    }
     results.push({
       key: def.key,
       title: def.title,
       description: def.description,
       icon: def.icon,
-      reward: def.reward,
+      reward: { coins: def.reward.coins, xp },
       unlockedAt: inserted[0].unlockedAt.toISOString(),
     });
   }
