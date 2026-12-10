@@ -32,9 +32,11 @@ import type {
   ProgressBackup,
 } from "@/lib/types";
 import type { WordInput } from "@/lib/vocab/parse";
+import { DAILY_TASKS } from "@/lib/game/tasks";
 import { normalizeWord } from "@/lib/utils";
 import { ensureSeeded } from "./player";
 import { currentUserId } from "./session";
+import { legacyGameArchived } from "./legacy-game";
 import { backupProgressSchema } from "./validate";
 
 export const BACKUP_VERSION = 2;
@@ -306,6 +308,7 @@ export async function exportProgress(): Promise<{ filename: string; content: str
 }
 
 export interface ImportSummary {
+  assetRestoreDeferred: boolean;
   decks: number;
   words: number;
   wordProgress: number;
@@ -354,7 +357,9 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
 
   await ensureSeeded();
   const uid = await currentUserId();
+  const restoreLegacyAssets = !legacyGameArchived();
   const summary: ImportSummary = {
+    assetRestoreDeferred: !restoreLegacyAssets,
     decks: 0,
     words: 0,
     wordProgress: 0,
@@ -586,7 +591,7 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
     // 7. 探索：按（区域、开始时间）去重；事件随探索一起恢复（position 在同一次探索内唯一）
     const existingExplorations = await tx.select().from(explorations).where(eq(explorations.userId, uid));
     const explorationIdByKey = new Map(existingExplorations.map((e) => [`${e.regionKey}|${e.startedAt.toISOString()}`, e.id]));
-    for (const e of backup.explorations ?? []) {
+    for (const e of restoreLegacyAssets ? backup.explorations ?? [] : []) {
       const key = `${e.regionKey}|${new Date(e.startedAt).toISOString()}`;
       if (explorationIdByKey.has(key)) continue;
       const [row] = await tx
@@ -634,7 +639,7 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
     }
 
     // 8. 岛屿保卫战：每天最多一场，按（用户、日期）覆盖写入
-    for (const r of backup.islandRaids ?? []) {
+    for (const r of restoreLegacyAssets ? backup.islandRaids ?? [] : []) {
       const values = {
         userId: uid,
         day: r.day,
@@ -662,7 +667,7 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
     }
 
     // 9. 区域进度：按（用户、区域）覆盖写入
-    for (const r of backup.regionProgress ?? []) {
+    for (const r of restoreLegacyAssets ? backup.regionProgress ?? [] : []) {
       const values = {
         userId: uid,
         regionKey: r.regionKey,
@@ -721,7 +726,7 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
     }
 
     // 12. NPC 任务进度：按（用户、任务 key）自然键覆盖写入（恢复后进度、目标与领取状态与导出时一致）
-    for (const q of backup.playerQuests ?? []) {
+    for (const q of restoreLegacyAssets ? backup.playerQuests ?? [] : []) {
       const values = {
         userId: uid,
         questKey: q.questKey,
@@ -743,7 +748,7 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
     // 建造与升级时间（恢复语义：与 playerQuests 覆盖 claimedAt 一致，导出时刻的状态为准；
     // 否则新账号自带的初始小屋 builtAt 会与备份不一致）；任务领取按 (userId, date, taskKey)
     // 去重插入——已领取的不动，保留最早领取时间，这样恢复后已领任务不会可再次领取。
-    for (const item of backup.inventory ?? []) {
+    for (const item of restoreLegacyAssets ? backup.inventory ?? [] : []) {
       const values = { userId: uid, itemKey: item.itemKey, qty: item.qty };
       await tx
         .insert(inventory)
@@ -751,7 +756,7 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
         .onConflictDoUpdate({ target: [inventory.userId, inventory.itemKey], set: { qty: item.qty } });
       summary.inventory += 1;
     }
-    for (const b of backup.buildings ?? []) {
+    for (const b of restoreLegacyAssets ? backup.buildings ?? [] : []) {
       const values = {
         userId: uid,
         type: b.type,
@@ -770,6 +775,7 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
       summary.buildings += 1;
     }
     for (const c of backup.taskClaims ?? []) {
+      if (!restoreLegacyAssets && !DAILY_TASKS.some(({ key }) => key === c.taskKey)) continue;
       const values = { userId: uid, date: c.date, taskKey: c.taskKey, claimedAt: new Date(c.claimedAt) };
       // 评审 nit 1：onConflictDoNothing 跳过已领取的行时不计数，只统计实际插入的行
       //（与 claimTask 的 .returning({ id }) 模式一致，见 tasks.ts）
@@ -793,7 +799,7 @@ export async function importProgress(backup: ProgressBackup): Promise<ImportSumm
     // 要么全有要么全无。
     const playerValues = {
       name: backup.player?.name ?? "岛主",
-      coins: backup.player?.coins ?? 0,
+      ...(restoreLegacyAssets ? { coins: backup.player?.coins ?? 0 } : {}),
       xp: backup.player?.xp ?? 0,
       streak: backup.player?.streak ?? 0,
       bestStreak: backup.player?.bestStreak ?? 0,

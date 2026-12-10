@@ -20,7 +20,7 @@ import { bumpDaily, ensureSeeded, lockPlayer, snapshot, type DbExecutor, type Pl
 import { currentUserId } from "./session";
 import { checkAchievements } from "./tasks";
 import { ensureTodayRaid } from "./island-raid";
-import { assertLegacyGameWritable } from "./legacy-game";
+import { assertLegacyGameWritable, legacyGameArchived } from "./legacy-game";
 
 // ---------- 岛屿居民与主题 ----------
 
@@ -107,7 +107,7 @@ export function parseBuildingItemKey(itemKey: string): { type: string; level: nu
 
 /** 环带扩建槽位需要等级 + 累计已学词数 */
 async function assertSlotUnlocked(executor: DbExecutor, uid: number, slot: NonNullable<ReturnType<typeof getSlot>>, level: number): Promise<void> {
-  if (isSlotUnlocked(slot, level, 0)) return;
+  if (legacyGameArchived() || isSlotUnlocked(slot, level, 0)) return;
   const [row] = await executor
     .select({ learned: sql<number>`count(*) filter (where ${wordProgress.status} <> 'new')::int` })
     .from(wordProgress)
@@ -195,7 +195,7 @@ export async function buildAt(type: string, slotId: number): Promise<{ island: I
   return db.transaction(async (tx) => {
     const player = await lockPlayer(tx, uid);
     const level = levelFromXp(player.xp).level;
-    if (level < def.unlockLevel) throw new Error(`${def.name}需要达到 ${def.unlockLevel} 级才能解锁`);
+    if (!legacyGameArchived() && level < def.unlockLevel) throw new Error(`${def.name}需要达到 ${def.unlockLevel} 级才能解锁`);
     await assertSlotUnlocked(tx, uid, slot, level);
     const existing = await tx.select().from(buildings).where(eq(buildings.userId, uid));
     if (existing.some((b) => b.slot === slotId)) throw new Error("这个位置已经有建筑了");

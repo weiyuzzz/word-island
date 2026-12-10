@@ -30,13 +30,17 @@ VALUES (1001, '2026-12-09', 2, 2, 2, 16, 1, 225);
 INSERT INTO buildings (user_id, type, level, slot)
 VALUES (1001, 'cabin', 2, 1), (1002, 'cabin', 1, 1);
 INSERT INTO inventory (user_id, item_key, qty)
-VALUES (1001, 'energy_tea', 2), (1001, 'bld:windmill:2', 1), (1001, 'retired-fixture-item', 3);
+VALUES (1001, 'energy_tea', 2), (1001, 'bld:windmill:L2', 1), (1001, 'retired-fixture-item', 3);
 INSERT INTO task_claims (user_id, date, task_key) VALUES (1001, '2026-12-09', 'theme:aurora');
 INSERT INTO purchases (user_id, item_key, name, kind, price)
 VALUES (1001, 'energy_tea', 'Fixture tea', 'consumable', 20);
 
 INSERT INTO explorations (id, user_id, region_key, total_events, resolved_events, answered, correct, coins_earned)
 VALUES (1001, 1001, 'beach', 6, 1, 1, 1, 9);
+INSERT INTO explorations (id, user_id, region_key, total_events, hearts, max_hearts)
+VALUES (1002, 1002, 'beach', 6, 4, 4);
+INSERT INTO explorations (id, user_id, region_key, status, total_events, resolved_events, answered, correct, coins_earned, bonus_coins, finished_at)
+VALUES (1003, 1001, 'forest', 'finished', 6, 6, 6, 5, 40, 25, '2026-12-09 12:00:00+00');
 INSERT INTO island_raids (id, user_id, day, waves, waves_total, waves_resolved, coins_earned)
 VALUES (1001, 1001, '2026-12-09', '[]', 6, 2, 15);
 

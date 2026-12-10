@@ -1,7 +1,9 @@
-/**
- * Kept disabled on the live application until the economy cutover has settled
- * earned rewards from in-progress legacy games.
- */
+import { db } from "@/db";
+import { explorations, islandRaids, legacyGameSettlements } from "@/db/schema";
+import { and, desc, eq } from "drizzle-orm";
+import { currentUserId } from "./session";
+
+/** Enable only after the archive rehearsal and earned-reward settlement. */
 export function legacyGameArchived(): boolean {
   return process.env.WORD_ISLAND_GAME_ARCHIVE === "true";
 }
@@ -11,12 +13,6 @@ export function assertLegacyGameWritable(): void {
     throw new Error("旧版玩法已归档，历史记录仍可查看");
   }
 }
-import { db } from "@/db";
-import { explorations, islandRaids } from "@/db/schema";
-import { desc, eq } from "drizzle-orm";
-import { currentUserId } from "./session";
-
-
 const PAGE_SIZE = 15;
 
 export async function getLegacyGameHistory(kind: "exploration" | "raid", page: number) {
@@ -32,7 +28,12 @@ export async function getLegacyGameHistory(kind: "exploration" | "raid", page: n
       wavesResolved: islandRaids.wavesResolved,
       wavesTotal: islandRaids.wavesTotal,
       coinsEarned: islandRaids.coinsEarned,
-    }).from(islandRaids).where(eq(islandRaids.userId, userId))
+      settledCoins: legacyGameSettlements.coins,
+    }).from(islandRaids).leftJoin(legacyGameSettlements, and(
+      eq(legacyGameSettlements.userId, islandRaids.userId),
+      eq(legacyGameSettlements.source, "raid"),
+      eq(legacyGameSettlements.legacyId, islandRaids.id),
+    )).where(eq(islandRaids.userId, userId))
       .orderBy(desc(islandRaids.day), desc(islandRaids.id)).limit(limit).offset(offset);
     return { kind, rows: raids.slice(0, PAGE_SIZE), hasNext: raids.length > PAGE_SIZE };
   }
@@ -47,10 +48,15 @@ export async function getLegacyGameHistory(kind: "exploration" | "raid", page: n
     totalEvents: explorations.totalEvents,
     resolvedEvents: explorations.resolvedEvents,
     coinsEarned: explorations.coinsEarned,
-    bonusCoins: explorations.bonusCoins,
     itemsFound: explorations.itemsFound,
     report: explorations.report,
-  }).from(explorations).where(eq(explorations.userId, userId))
+    settledCoins: legacyGameSettlements.coins,
+    refundedTea: legacyGameSettlements.refundedTea,
+  }).from(explorations).leftJoin(legacyGameSettlements, and(
+    eq(legacyGameSettlements.userId, explorations.userId),
+    eq(legacyGameSettlements.source, "exploration"),
+    eq(legacyGameSettlements.legacyId, explorations.id),
+  )).where(eq(explorations.userId, userId))
     .orderBy(desc(explorations.startedAt), desc(explorations.id)).limit(limit).offset(offset);
   return { kind, rows: runs.slice(0, PAGE_SIZE), hasNext: runs.length > PAGE_SIZE };
 }

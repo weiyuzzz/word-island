@@ -50,11 +50,12 @@ interface SceneProps {
   theme: string;
   level: number;
   learnedWords: number;
+  legacyArchived?: boolean;
   residents: { name: string; quote: string; color: string }[];
   onResidentClick: (r: { name: string; quote: string }) => void;
 }
 
-export function IslandScene({ buildings, selectedId, pendingType, popId, onSlotClick, onBuildingClick, theme, level, learnedWords, residents, onResidentClick }: SceneProps) {
+export function IslandScene({ buildings, selectedId, pendingType, popId, onSlotClick, onBuildingClick, theme, level, learnedWords, legacyArchived = false, residents, onResidentClick }: SceneProps) {
   const bySlot = useMemo(() => new Map(buildings.map((b) => [b.slot, b])), [buildings]);
   const pendingDef = pendingType ? getBuildingDef(pendingType) : null;
   const slotsSorted = [...ISLAND_SLOTS].sort((a, b) => a.y - b.y);
@@ -152,7 +153,7 @@ export function IslandScene({ buildings, selectedId, pendingType, popId, onSlotC
           );
         }
         const valid = pendingDef ? canPlaceOnSlot(pendingDef, slot) : true;
-        if (slot.unlock && !isSlotUnlocked(slot, level, learnedWords)) {
+        if (!legacyArchived && slot.unlock && !isSlotUnlocked(slot, level, learnedWords)) {
           // 未解锁的扩建地块
           return (
             <g key={slot.id} className="cursor-not-allowed" opacity={0.75}>
@@ -292,7 +293,7 @@ export function IslandView({ initial, legacyArchived = false }: { initial: Islan
   const ownedThemes = island.themes;
   const theme = ownedThemes.includes(themePref) ? themePref : "tropical";
   const palette = THEME_PALETTE[theme] ?? THEME_PALETTE.tropical;
-  const lockedSlotIds = ISLAND_SLOTS.filter((s) => s.unlock && !isSlotUnlocked(s, player.level, island.learnedWords)).map((s) => s.id);
+  const lockedSlotIds = legacyArchived ? [] : ISLAND_SLOTS.filter((s) => s.unlock && !isSlotUnlocked(s, player.level, island.learnedWords)).map((s) => s.id);
 
   useEffect(() => {
     if (!popId) return;
@@ -332,7 +333,7 @@ export function IslandView({ initial, legacyArchived = false }: { initial: Islan
   };
 
   const onSlotClick = (slot: IslandSlot) => {
-    if (slot.unlock && !isSlotUnlocked(slot, player.level, island.learnedWords)) {
+    if (!legacyArchived && slot.unlock && !isSlotUnlocked(slot, player.level, island.learnedWords)) {
       return toast({ kind: "info", title: "这块地还没开垦", description: slotUnlockLabel(slot) ?? undefined });
     }
     if (pendingMove) return doMove(pendingMove, slot.id);
@@ -584,7 +585,7 @@ export function IslandView({ initial, legacyArchived = false }: { initial: Islan
           ) : (
             <div className="overflow-x-auto no-scrollbar">
               <div className="min-w-[640px]">
-                <IslandScene buildings={buildings} selectedId={selectedId} pendingType={pendingBackpackDef?.type ?? pendingType} popId={popId} onSlotClick={onSlotClick} onBuildingClick={onBuildingClick} theme={theme} level={player.level} learnedWords={island.learnedWords} residents={island.residents} onResidentClick={onResidentClick} />
+                <IslandScene buildings={buildings} selectedId={selectedId} pendingType={pendingBackpackDef?.type ?? pendingType} popId={popId} onSlotClick={onSlotClick} onBuildingClick={onBuildingClick} theme={theme} level={player.level} learnedWords={island.learnedWords} legacyArchived={legacyArchived} residents={island.residents} onResidentClick={onResidentClick} />
               </div>
             </div>
           )}
@@ -745,7 +746,7 @@ export function IslandView({ initial, legacyArchived = false }: { initial: Islan
                     <div className="px-2 pb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">{cat === "building" ? "建筑" : "装饰"}</div>
                     <div className="space-y-1.5">
                       {BUILDING_CATALOG.filter((d) => d.category === cat && d.buildCost > 0).map((def) => {
-                        const locked = player.level < def.unlockLevel;
+                        const locked = !legacyArchived && player.level < def.unlockLevel;
                         const owned = ownedCount(def.type);
                         const soldOut = def.unique && owned > 0;
                         const affordable = player.coins >= def.buildCost;
@@ -806,7 +807,7 @@ export function IslandView({ initial, legacyArchived = false }: { initial: Islan
                     <div className="text-xs text-slate-400">总等级</div>
                   </div>
                 </div>
-                {progress.nextUnlock ? (
+                {!legacyArchived && (progress.nextUnlock ? (
                   <div className="flex items-center gap-3 rounded-2xl bg-ocean-50 p-3">
                     <BuildingPreview type={progress.nextUnlock.type} level={1} className="h-12 w-12 rounded-xl bg-white" />
                     <div className="text-sm">
@@ -816,7 +817,7 @@ export function IslandView({ initial, legacyArchived = false }: { initial: Islan
                   </div>
                 ) : (
                   <div className="rounded-2xl bg-sun-100 p-3 text-sm font-semibold text-sun-600">全部建筑已解锁！</div>
-                )}
+                ))}
 
                 {/* 居民 */}
                 <div className="rounded-2xl bg-sand-50 p-3">

@@ -34,6 +34,8 @@ export async function LegacyHistory({ kind, page }: { kind: "exploration" | "rai
                 </summary>
                 <div className="space-y-2 px-2 py-2 text-sm text-slate-700">
                   <p>事件 {run.resolvedEvents}/{run.totalEvents} · 答对 {run.correct}/{run.answered} · 记录金币 {run.coinsEarned}</p>
+                  {Boolean(run.settledCoins) && <p>归档结算 +{run.settledCoins} 金币</p>}
+                  {run.refundedTea && <p>归档退回能量茶 1 份</p>}
                   {run.itemsFound.length > 0 && <p className="break-words">获得物品 {run.itemsFound.map((item) => getItemDef(item)?.name ?? item).join("、")}</p>}
                   {run.report.length > 0 && (
                     <ul aria-label="答题记录" className="divide-y divide-slate-100">
@@ -56,6 +58,7 @@ export async function LegacyHistory({ kind, page }: { kind: "exploration" | "rai
             <li key={raid.id} className="space-y-1 break-words px-2 py-3">
               <p className="font-semibold"><time dateTime={raid.day}>{raid.day}</time> · {raidStatus[raid.status] ?? raid.status}</p>
               <p className="text-sm text-slate-700">波次 {raid.wavesResolved}/{raid.wavesTotal} · 记录金币 {raid.coinsEarned}</p>
+              {Boolean(raid.settledCoins) && <p className="text-sm text-slate-700">归档结算 +{raid.settledCoins} 金币</p>}
             </li>
           ))}
         </ul>

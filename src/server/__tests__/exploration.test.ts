@@ -11,6 +11,7 @@ import { getGarden } from "../garden";
 import { getWords } from "../vocab";
 import type { EventPayload } from "@/lib/game/model";
 import { ensureTodayRaid, getRaidDetail, resolveRaidWave } from "../island-raid";
+import { buildAt } from "../island";
 import { createSession, submitAnswer } from "../study";
 import { getLegacyGameHistory } from "../legacy-game";
 
@@ -86,6 +87,7 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
       await expect(resolveEvent({ eventKey, questionIndex: 1, answer: "stale", responseMs: 200 })).rejects.toThrow("旧版玩法已归档");
       await expect(finishExploration(run.id)).rejects.toThrow("旧版玩法已归档");
       await expect(resolveRaidWave(raid!.id, 0, 0)).rejects.toThrow("旧版玩法已归档");
+      await expect(claimQuest("q_ledger")).rejects.toThrow("旧版玩法已归档");
       expect(await ensureTodayRaid(user.id)).toBeNull();
       expect(await getRaidDetail(raid!.id)).toMatchObject({ id: raid!.id, wavesResolved: 0 });
       expect(await snapshot()).toEqual(before);
@@ -104,6 +106,9 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
       __setUserForTest(otherUser.id);
       expect((await getLegacyGameHistory("exploration", 1)).rows).toEqual([]);
       expect((await getLegacyGameHistory("raid", 1)).rows).toEqual([]);
+      const built = await buildAt("bench", 13);
+      expect(built.island.buildings).toContainEqual(expect.objectContaining({ type: "bench", slot: 13 }));
+      expect(built.island.learnedWords).toBe(0);
     } finally {
       vi.unstubAllEnvs();
     }

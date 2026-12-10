@@ -8,6 +8,7 @@ import type { QuestView, ShopItemView } from "@/lib/game/model";
 import { dateKey } from "@/lib/utils";
 import { bumpDaily, getPlayer, lockPlayer, snapshot, type DbExecutor, type Tx } from "./player";
 import { currentUserId } from "./session";
+import { assertLegacyGameWritable } from "./legacy-game";
 
 export async function unlockQuestsForNpc(tx: DbExecutor, userId: number, npcKey: string, seed: Partial<Record<QuestMetric, number>> = {}): Promise<void> {
   const defs = QUESTS.filter((q) => q.npcKey === npcKey);
@@ -84,6 +85,7 @@ export async function claimQuest(questKey: string): Promise<{ quests: QuestView[
   const def = getQuest(questKey);
   if (!def) throw new Error("任务不存在");
   const uid = await currentUserId();
+  assertLegacyGameWritable();
   return db.transaction(async (tx) => {
     await unlockQuestsForNpc(tx, uid, def.npcKey);
     const views = await getQuestViews(tx, uid);

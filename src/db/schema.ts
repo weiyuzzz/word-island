@@ -7,6 +7,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   serial,
   text,
   timestamp,
@@ -569,6 +570,18 @@ export const islandRaids = pgTable(
   // ensureTodayRaid 并发插入时用 ON CONFLICT DO NOTHING 兜底后重查。
   (t) => [uniqueIndex("island_raids_user_day_idx").on(t.userId, t.day)],
 );
+
+export const legacyGameSettlements = pgTable("legacy_game_settlements", {
+  source: text("source").$type<"exploration" | "raid">().notNull(),
+  legacyId: integer("legacy_id").notNull(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  coins: integer("coins").notNull(),
+  refundedTea: boolean("refunded_tea").notNull(),
+  settledAt: timestamp("settled_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.source, t.legacyId] }),
+  index("legacy_game_settlements_user_idx").on(t.userId),
+]);
 
 /** 阅读笔记：表达 / 词组 / 语法 / 长难句，note_key 用于复现归并 */
 export const articleNotes = pgTable(
