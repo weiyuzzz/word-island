@@ -25,7 +25,8 @@ import { ensureSeeded, resetSeededFlagForTest } from "../player";
 import { __setUserForTest } from "../test-session";
 import { createSession, finishSession, submitAnswer } from "../study";
 import { exportProgress, importProgress } from "../backup";
-import { MAX_BACKUP_JSON_BYTES, importProgressAction } from "../actions";
+import { importProgressAction } from "../actions";
+import { MAX_BACKUP_JSON_BYTES } from "../backup-constants";
 import type { ProgressBackup } from "@/lib/types";
 
 async function resetDb() {

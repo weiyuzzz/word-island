@@ -21,6 +21,7 @@ import {
   updateInboxWord,
 } from "./inbox";
 import { exportProgress, importProgress } from "./backup";
+import { MAX_BACKUP_JSON_BYTES } from "./backup-constants";
 import { generateExamples, pregenerateBuiltinExamples } from "./examples";
 import {
   adminCreateUser,
@@ -362,8 +363,6 @@ export async function exportProgressAction() {
 }
 
 /** 导入学习进度备份（Issue #14）：content 为 exportProgress 导出的 JSON 文本 */
-export const MAX_BACKUP_JSON_BYTES = 5 * 1024 * 1024;
-
 export async function importProgressAction(content: string) {
   return run(() => {
     // Issue #173 N14：JSON 文本大小上限——超大备份直接拒绝，不进 JSON.parse / 入库。
