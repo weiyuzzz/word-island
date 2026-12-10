@@ -12,6 +12,7 @@ import { getWords } from "../vocab";
 import type { EventPayload } from "@/lib/game/model";
 import { ensureTodayRaid, getRaidDetail, resolveRaidWave } from "../island-raid";
 import { createSession, submitAnswer } from "../study";
+import { getLegacyGameHistory } from "../legacy-game";
 
 async function resetDb() {
   // 测试库可能还没有表（首次运行），先建表再清空
@@ -88,6 +89,8 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
       expect(await ensureTodayRaid(user.id)).toBeNull();
       expect(await getRaidDetail(raid!.id)).toMatchObject({ id: raid!.id, wavesResolved: 0 });
       expect(await snapshot()).toEqual(before);
+      expect((await getLegacyGameHistory("exploration", 1)).rows).toMatchObject([{ id: run.id }]);
+      expect((await getLegacyGameHistory("raid", 1)).rows).toMatchObject([{ id: raid!.id }]);
 
       const session = await createSession({ kind: "mixed", deckId: null, size: 5 });
       const [stored] = await db.select().from(studySessions).where(eq(studySessions.id, session.id));
@@ -96,6 +99,11 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
       });
       expect(answer.correct).toBe(true);
       expect((await db.select().from(reviewLogs).where(eq(reviewLogs.sessionId, session.id)))).toHaveLength(1);
+
+      const otherUser = await createUserAccount("other-historian", "test123456");
+      __setUserForTest(otherUser.id);
+      expect((await getLegacyGameHistory("exploration", 1)).rows).toEqual([]);
+      expect((await getLegacyGameHistory("raid", 1)).rows).toEqual([]);
     } finally {
       vi.unstubAllEnvs();
     }
