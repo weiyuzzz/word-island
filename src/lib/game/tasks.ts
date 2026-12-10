@@ -62,7 +62,7 @@ export interface AchievementDef {
   description: string;
   icon: string;
   reward: Reward;
-  domain?: "island" | "legacy";
+  domain?: "island";
   check: (ctx: AchievementContext) => boolean;
 }
 
@@ -126,7 +126,6 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   {
     key: "level_10",
-    domain: "legacy",
     title: "岛屿之星",
     description: "达到 10 级",
     icon: "crown",

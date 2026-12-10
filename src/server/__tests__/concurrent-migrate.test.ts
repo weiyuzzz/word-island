@@ -1,3 +1,4 @@
+import migrationJournal from "../../../drizzle/meta/_journal.json";
 import { afterAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
@@ -29,7 +30,7 @@ async function assertMigrated() {
   expect(tables.rows[0].n).toBe(35);
   const migs = await db.execute(sql`select count(*)::int as n from drizzle.__drizzle_migrations`);
   // 迁移记录数 = 0000 + 0001 + #60 新增的 0002（权重字段）+ #10 新增的 0003（管理员验证标志）+ #24 新增的 0004（并发唯一约束）+ #22 新增的 0005（须改密标志）+ #96 新增的 0006（ECDICT 词典表）+ #98 新增的 0007（熟悉标志 known）+ #25 新增的 0008（userId 索引）+ #137 新增的 0009（AI 例句缓存表）+ #115 新增的 0010（应用令牌与采集箱）+ #126 新增的 0011（书籍模型 5 张表）+ #125 新增的 0012（用户导入文章 owner_id / source_url）+ #128 新增的 0013（系统书推荐标志）+ #128 新增的 0014（系统书同名唯一索引）+ #173 新增的 0015（sessions userId / expiresAt 索引）+ #174 新增的 0016（word_progress (user_id, next_review_at) 索引）+ #173 新增的 0017（存量弱口令强制轮换）+ #129 新增的 0018（换一篇归档表）；以后新增迁移时同步改这里
-  expect(migs.rows[0].n).toBe(20);
+  expect(migs.rows[0].n).toBe(migrationJournal.entries.length);
 }
 
 describe("并发迁移守卫（Issue #1 评审回归）", () => {

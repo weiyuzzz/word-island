@@ -248,31 +248,6 @@ async function seedQuestData(uid: number) {
 }
 
 describe("备份导出 / 导入（Issue #14）", () => {
-  it("归档模式恢复学习记录，同时保留账户当前的余额、建筑和库存", async () => {
-    const sourceId = await setupUser("p0_archive_source");
-    await playOneSession();
-    await db.update(players).set({ coins: 999 }).where(eq(players.userId, sourceId));
-    await db.insert(inventory).values({ userId: sourceId, itemKey: "energy_tea", qty: 9 });
-    const backup = JSON.parse((await exportProgress()).content) as ProgressBackup;
-
-    const destinationId = await setupUser("p0_archive_target");
-    await db.update(players).set({ coins: 57 }).where(eq(players.userId, destinationId));
-    await db.insert(inventory).values({ userId: destinationId, itemKey: "energy_tea", qty: 2 });
-    const beforeBuildings = await db.select().from(buildings).where(eq(buildings.userId, destinationId));
-
-    vi.stubEnv("WORD_ISLAND_GAME_ARCHIVE", "true");
-    try {
-      const result = await importProgress(backup);
-      expect(result.assetRestoreDeferred).toBe(true);
-      expect(result.wordProgress).toBeGreaterThan(0);
-      expect((await db.select().from(players).where(eq(players.userId, destinationId)))[0].coins).toBe(57);
-      expect((await db.select().from(inventory).where(eq(inventory.userId, destinationId)))[0].qty).toBe(2);
-      expect(await db.select().from(buildings).where(eq(buildings.userId, destinationId))).toEqual(beforeBuildings);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
   let uid = 0;
 
   beforeAll(async () => {
@@ -754,4 +729,29 @@ describe("备份导出 / 导入（Issue #14）", () => {
     }
   });
 });
+
+  it("归档模式恢复学习记录，同时保留账户当前的余额、建筑和库存", async () => {
+    const sourceId = await setupUser("p0_archive_source");
+    await playOneSession();
+    await db.update(players).set({ coins: 999 }).where(eq(players.userId, sourceId));
+    await db.insert(inventory).values({ userId: sourceId, itemKey: "energy_tea", qty: 9 });
+    const backup = JSON.parse((await exportProgress()).content) as ProgressBackup;
+
+    const destinationId = await setupUser("p0_archive_target");
+    await db.update(players).set({ coins: 57 }).where(eq(players.userId, destinationId));
+    await db.insert(inventory).values({ userId: destinationId, itemKey: "energy_tea", qty: 2 });
+    const beforeBuildings = await db.select().from(buildings).where(eq(buildings.userId, destinationId));
+
+    vi.stubEnv("WORD_ISLAND_GAME_ARCHIVE", "true");
+    try {
+      const result = await importProgress(backup);
+      expect(result.assetRestoreDeferred).toBe(true);
+      expect(result.wordProgress).toBeGreaterThan(0);
+      expect((await db.select().from(players).where(eq(players.userId, destinationId)))[0].coins).toBe(57);
+      expect((await db.select().from(inventory).where(eq(inventory.userId, destinationId)))[0].qty).toBe(2);
+      expect(await db.select().from(buildings).where(eq(buildings.userId, destinationId))).toEqual(beforeBuildings);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

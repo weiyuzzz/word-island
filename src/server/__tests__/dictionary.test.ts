@@ -1,3 +1,4 @@
+import migrationJournal from "../../../drizzle/meta/_journal.json";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Readable } from "node:stream";
 import { createReadStream } from "node:fs";
@@ -237,8 +238,8 @@ describe("ECDICT 词典表（Issue #96）", () => {
     const migs = await db.execute<{ n: number }>(
       sql`select count(*)::int as n from drizzle.__drizzle_migrations`,
     );
-    // 0000–0006（#96 的 0006 在内）+ #98 新增的 0007（熟悉标志 known）+ #25 新增的 0008（userId 索引）+ #137 新增的 0009（AI 例句缓存表）+ #115 新增的 0010（应用令牌与采集箱）+ #126 新增的 0011（书籍模型 5 张表）+ #125 新增的 0012（用户导入文章 owner_id / source_url）+ #128 新增的 0013（系统书推荐标志）+ #128 新增的 0014（系统书同名唯一索引）+ #173 新增的 0015（sessions userId / expiresAt 索引）+ #174 新增的 0016（word_progress (user_id, next_review_at) 索引）+ #173 新增的 0017（存量弱口令强制轮换）+ #129 新增的 0018（换一篇归档表）；以后新增迁移时同步改这里
-    expect(migs.rows[0]?.n).toBe(19);
+    // 与当前迁移日志核对，保证词典表来自迁移。
+    expect(migs.rows[0]?.n).toBe(migrationJournal.entries.length);
   });
 
   it("lookupWord 归一化 ECDICT 百分比 pos（Issue #143）", async () => {

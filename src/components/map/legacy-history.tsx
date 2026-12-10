@@ -28,7 +28,7 @@ export async function LegacyHistory({ kind, page }: { kind: "exploration" | "rai
           {history.rows.map((run) => (
             <li key={run.id} className="py-3">
               <details>
-                <summary className="cursor-pointer rounded-lg px-2 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ocean-700">
+                <summary className="min-h-11 cursor-pointer rounded-lg px-2 py-2 leading-7 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ocean-700">
                   <span className="font-semibold">{getRegion(run.regionKey)?.name ?? run.regionKey}</span>
                   <span className="ml-2 text-sm text-slate-600"><time dateTime={run.startedAt.toISOString()}>{dateKey(run.startedAt)}</time> · {expeditionStatus[run.status] ?? run.status}</span>
                 </summary>

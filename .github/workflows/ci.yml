@@ -106,8 +106,6 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Integration tests (Postgres _test DB)
-        run: npx vitest run src/server/__tests__
       - name: Isolated migration and backup rehearsal
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -192,6 +190,9 @@ jobs:
           name: word-island-242-screens
           path: ${{ runner.temp }}/word-island-visual
           if-no-files-found: ignore
+      - name: Integration tests (Postgres _test DB)
+        if: ${{ !cancelled() }}
+        run: npx vitest run src/server/__tests__
 
   docker:
     name: docker
