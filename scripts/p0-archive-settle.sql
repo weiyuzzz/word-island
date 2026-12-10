@@ -10,6 +10,14 @@ DECLARE
   settlement record;
   affected integer;
 BEGIN
+  IF EXISTS (
+    SELECT 1 FROM explorations WHERE status = 'active' AND finished_at IS NULL AND user_id IS NULL
+    UNION ALL
+    SELECT 1 FROM island_raids WHERE status = 'active' AND finished_at IS NULL AND user_id IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Adopt unowned legacy single-player data before archive settlement';
+  END IF;
+
   FOR settlement IN
     SELECT 'exploration' AS source, id AS legacy_id, user_id,
       CASE WHEN answered = 0 THEN 0 WHEN total_events > 0 AND resolved_events >= total_events THEN 25 ELSE 8 END AS coins,

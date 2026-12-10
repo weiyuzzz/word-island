@@ -102,7 +102,7 @@ describe("探索 / 战斗 / 任务 / 花园 闭环", () => {
       expect(answer.correct).toBe(true);
       expect((await db.select().from(reviewLogs).where(eq(reviewLogs.sessionId, session.id)))).toHaveLength(1);
 
-      const otherUser = await createUserAccount("other-historian", "test123456");
+      const otherUser = await createUserAccount("other_historian", "test123456");
       __setUserForTest(otherUser.id);
       expect((await getLegacyGameHistory("exploration", 1)).rows).toEqual([]);
       expect((await getLegacyGameHistory("raid", 1)).rows).toEqual([]);
