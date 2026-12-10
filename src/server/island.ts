@@ -20,6 +20,7 @@ import { bumpDaily, ensureSeeded, lockPlayer, snapshot, type DbExecutor, type Pl
 import { currentUserId } from "./session";
 import { checkAchievements } from "./tasks";
 import { ensureTodayRaid } from "./island-raid";
+import { assertLegacyGameWritable, legacyGameArchived } from "./legacy-game";
 
 // ---------- 岛屿居民与主题 ----------
 
@@ -106,7 +107,7 @@ export function parseBuildingItemKey(itemKey: string): { type: string; level: nu
 
 /** 环带扩建槽位需要等级 + 累计已学词数 */
 async function assertSlotUnlocked(executor: DbExecutor, uid: number, slot: NonNullable<ReturnType<typeof getSlot>>, level: number): Promise<void> {
-  if (isSlotUnlocked(slot, level, 0)) return;
+  if (legacyGameArchived() || isSlotUnlocked(slot, level, 0)) return;
   const [row] = await executor
     .select({ learned: sql<number>`count(*) filter (where ${wordProgress.status} <> 'new')::int` })
     .from(wordProgress)
@@ -194,7 +195,7 @@ export async function buildAt(type: string, slotId: number): Promise<{ island: I
   return db.transaction(async (tx) => {
     const player = await lockPlayer(tx, uid);
     const level = levelFromXp(player.xp).level;
-    if (level < def.unlockLevel) throw new Error(`${def.name}需要达到 ${def.unlockLevel} 级才能解锁`);
+    if (!legacyGameArchived() && level < def.unlockLevel) throw new Error(`${def.name}需要达到 ${def.unlockLevel} 级才能解锁`);
     await assertSlotUnlocked(tx, uid, slot, level);
     const existing = await tx.select().from(buildings).where(eq(buildings.userId, uid));
     if (existing.some((b) => b.slot === slotId)) throw new Error("这个位置已经有建筑了");
@@ -207,7 +208,7 @@ export async function buildAt(type: string, slotId: number): Promise<{ island: I
       .set({ coins: player.coins - def.buildCost })
       .where(eq(players.id, player.id))
       .returning();
-    const achievements = await checkAchievements(tx, uid, {});
+    const achievements = await checkAchievements(tx, uid, {}, "island");
     const [finalPlayer] = achievements.length ? await tx.select().from(players).where(eq(players.id, player.id)) : [updated];
     return { island: await loadState(tx, finalPlayer), achievements };
   });
@@ -307,7 +308,7 @@ export async function placeFromInventory(itemKey: string, slotId: number): Promi
     if (item.qty - 1 <= 0) await tx.delete(inventory).where(eq(inventory.id, item.id));
     await tx.insert(buildings).values({ userId: uid, type: parsed.type, level: Math.min(parsed.level, maxLevel(def)), slot: slotId, upgradedAt: parsed.level > 1 ? new Date() : null });
     const player = await lockPlayer(tx, uid);
-    const achievements = await checkAchievements(tx, uid, {});
+    const achievements = await checkAchievements(tx, uid, {}, "island");
     const [finalPlayer] = achievements.length ? await tx.select().from(players).where(eq(players.id, player.id)) : [player];
     return { island: await loadState(tx, finalPlayer), achievements };
   });
@@ -320,6 +321,7 @@ const LIGHTHOUSE_REWARD = { coins: 25 } as const;
 /** 灯塔每日点亮：+25 金币（每天一次，需已建造灯塔） */
 export async function lighthouseCheckIn(): Promise<{ island: IslandState; coins: number }> {
   const uid = await currentUserId();
+  assertLegacyGameWritable();
   const today = dateKey();
   return db.transaction(async (tx) => {
     const player = await lockPlayer(tx, uid);
@@ -340,6 +342,7 @@ export async function lighthouseCheckIn(): Promise<{ island: IslandState; coins:
 /** 风车每日收能量：把今天的复习量换算成金币（2 金币/次复习，5-60） */
 export async function windmillHarvest(): Promise<{ island: IslandState; coins: number; reviewed: number }> {
   const uid = await currentUserId();
+  assertLegacyGameWritable();
   const today = dateKey();
   return db.transaction(async (tx) => {
     const player = await lockPlayer(tx, uid);
@@ -366,6 +369,7 @@ export async function windmillHarvest(): Promise<{ island: IslandState; coins: n
 /** 领取邻岛解锁奖励（一次性 100 金币） */
 export async function claimIsleReward(slug: string): Promise<{ island: IslandState; coins: number }> {
   const uid = await currentUserId();
+  assertLegacyGameWritable();
   const today = dateKey();
   return db.transaction(async (tx) => {
     const player = await lockPlayer(tx, uid);

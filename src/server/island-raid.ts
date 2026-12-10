@@ -6,6 +6,7 @@ import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import type { RaidSummary, RaidWave } from "@/lib/types";
 import { bumpDaily, ensureSeeded, lockPlayer } from "./player";
 import { currentUserId } from "./session";
+import { assertLegacyGameWritable, legacyGameArchived } from "./legacy-game";
 
 /**
  * 岛屿保卫战：每天第一次上岛时惰性刷出一波怪物潮（6 波），
@@ -91,6 +92,7 @@ async function findTodayRaid(uid: number, day: string) {
  * 预期失败（词库空）返回 null；非预期失败（DB 异常等）重新抛出，
  * 由 getIsland 转为 raidError 态、岛屿页提示重试（#169 C-8）。 */
 export async function ensureTodayRaid(uid: number): Promise<RaidSummary | null> {
+  if (legacyGameArchived()) return null;
   await ensureSeeded();
   const day = dateKey();
   const existing = await findTodayRaid(uid, day);
@@ -152,6 +154,7 @@ export interface RaidResolveResult {
 
 export async function resolveRaidWave(raidId: number, waveIndex: number, answerIndex: number): Promise<RaidResolveResult> {
   const uid = await currentUserId();
+  assertLegacyGameWritable();
   const day = dateKey();
   return db.transaction(async (tx) => {
     // #164 的 nextReviewAt 用事务内时间（与 selfAssess 一致），避免等锁期间时间漂移

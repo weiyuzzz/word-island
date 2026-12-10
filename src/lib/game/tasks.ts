@@ -62,6 +62,7 @@ export interface AchievementDef {
   description: string;
   icon: string;
   reward: Reward;
+  domain?: "island";
   check: (ctx: AchievementContext) => boolean;
 }
 
@@ -116,6 +117,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   {
     key: "builder_10",
+    domain: "island",
     title: "岛屿建设者",
     description: "建设 10 个建筑",
     icon: "hammer",

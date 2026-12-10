@@ -50,11 +50,12 @@ interface SceneProps {
   theme: string;
   level: number;
   learnedWords: number;
+  legacyArchived?: boolean;
   residents: { name: string; quote: string; color: string }[];
   onResidentClick: (r: { name: string; quote: string }) => void;
 }
 
-export function IslandScene({ buildings, selectedId, pendingType, popId, onSlotClick, onBuildingClick, theme, level, learnedWords, residents, onResidentClick }: SceneProps) {
+export function IslandScene({ buildings, selectedId, pendingType, popId, onSlotClick, onBuildingClick, theme, level, learnedWords, legacyArchived = false, residents, onResidentClick }: SceneProps) {
   const bySlot = useMemo(() => new Map(buildings.map((b) => [b.slot, b])), [buildings]);
   const pendingDef = pendingType ? getBuildingDef(pendingType) : null;
   const slotsSorted = [...ISLAND_SLOTS].sort((a, b) => a.y - b.y);
@@ -152,7 +153,7 @@ export function IslandScene({ buildings, selectedId, pendingType, popId, onSlotC
           );
         }
         const valid = pendingDef ? canPlaceOnSlot(pendingDef, slot) : true;
-        if (slot.unlock && !isSlotUnlocked(slot, level, learnedWords)) {
+        if (!legacyArchived && slot.unlock && !isSlotUnlocked(slot, level, learnedWords)) {
           // 未解锁的扩建地块
           return (
             <g key={slot.id} className="cursor-not-allowed" opacity={0.75}>
@@ -255,7 +256,7 @@ function parseItemKey(itemKey: string): { type: string; level: number } | null {
 
 type Panel = "overview" | "shop" | "building";
 
-export function IslandView({ initial }: { initial: IslandState }) {
+export function IslandView({ initial, legacyArchived = false }: { initial: IslandState; legacyArchived?: boolean }) {
   const toast = useToast();
   const confirm = useConfirm();
   const router = useRouter();
@@ -292,7 +293,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
   const ownedThemes = island.themes;
   const theme = ownedThemes.includes(themePref) ? themePref : "tropical";
   const palette = THEME_PALETTE[theme] ?? THEME_PALETTE.tropical;
-  const lockedSlotIds = ISLAND_SLOTS.filter((s) => s.unlock && !isSlotUnlocked(s, player.level, island.learnedWords)).map((s) => s.id);
+  const lockedSlotIds = legacyArchived ? [] : ISLAND_SLOTS.filter((s) => s.unlock && !isSlotUnlocked(s, player.level, island.learnedWords)).map((s) => s.id);
 
   useEffect(() => {
     if (!popId) return;
@@ -332,7 +333,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
   };
 
   const onSlotClick = (slot: IslandSlot) => {
-    if (slot.unlock && !isSlotUnlocked(slot, player.level, island.learnedWords)) {
+    if (!legacyArchived && slot.unlock && !isSlotUnlocked(slot, player.level, island.learnedWords)) {
       return toast({ kind: "info", title: "这块地还没开垦", description: slotUnlockLabel(slot) ?? undefined });
     }
     if (pendingMove) return doMove(pendingMove, slot.id);
@@ -506,7 +507,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
             已建造 {progress.totalBuildings} 座建筑 · 解锁 {progress.ownedTypes}/{progress.totalTypes} 种
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex items-center gap-2 rounded-2xl bg-white px-3.5 py-2 shadow-soft">
             <CoinIcon />
             <span className="text-sm font-bold tabular-nums">{player.coins}</span>
@@ -537,9 +538,13 @@ export function IslandView({ initial }: { initial: IslandState }) {
           <Button variant={panel === "shop" ? "primary" : "secondary"} icon={<Store className="h-4 w-4" />} onClick={() => { setPanel("shop"); setSelectedId(null); scrollPanel(); }}>
             商店
           </Button>
-          <Button variant={raidOpen ? "primary" : island.raid?.status === "active" ? "sun" : "secondary"} icon={<Shield className="h-4 w-4" />} onClick={() => { setRaidOpen(true); setSelectedId(null); scrollPanel(); }}>
-            {island.raid?.status === "active" ? `保卫战 ${island.raid.wavesResolved}/${island.raid.wavesTotal}` : island.raid?.status === "won" ? "今日守住了" : island.raid?.status === "lost" ? "今日失守" : "保卫战"}
-          </Button>
+          {legacyArchived ? (
+            <Link href="/map?history=raid" className="inline-flex min-h-11 items-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-ocean-700 hover:bg-ocean-50 focus-visible:outline-2 focus-visible:outline-ocean-700">守岛记录</Link>
+          ) : (
+            <Button variant={raidOpen ? "primary" : island.raid?.status === "active" ? "sun" : "secondary"} icon={<Shield className="h-4 w-4" />} onClick={() => { setRaidOpen(true); setSelectedId(null); scrollPanel(); }}>
+              {island.raid?.status === "active" ? `保卫战 ${island.raid.wavesResolved}/${island.raid.wavesTotal}` : island.raid?.status === "won" ? "今日守住了" : island.raid?.status === "lost" ? "今日失守" : "保卫战"}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -580,7 +585,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
           ) : (
             <div className="overflow-x-auto no-scrollbar">
               <div className="min-w-[640px]">
-                <IslandScene buildings={buildings} selectedId={selectedId} pendingType={pendingBackpackDef?.type ?? pendingType} popId={popId} onSlotClick={onSlotClick} onBuildingClick={onBuildingClick} theme={theme} level={player.level} learnedWords={island.learnedWords} residents={island.residents} onResidentClick={onResidentClick} />
+                <IslandScene buildings={buildings} selectedId={selectedId} pendingType={pendingBackpackDef?.type ?? pendingType} popId={popId} onSlotClick={onSlotClick} onBuildingClick={onBuildingClick} theme={theme} level={player.level} learnedWords={island.learnedWords} legacyArchived={legacyArchived} residents={island.residents} onResidentClick={onResidentClick} />
               </div>
             </div>
           )}
@@ -616,7 +621,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
                   <ArrowUpCircle className="h-4 w-4 rotate-90" />
                 </Link>
               )}
-              {selected.type === "lighthouse" && (
+              {!legacyArchived && selected.type === "lighthouse" && (
                 <div className="mt-3 rounded-2xl bg-sun-50 px-4 py-3">
                   <div className="flex items-center justify-between text-sm font-medium text-sun-600">
                     <span className="inline-flex items-center gap-2"><Flame className="h-4 w-4" /> 灯塔签到 · 每天点亮领金币</span>
@@ -624,7 +629,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
                   </div>
                 </div>
               )}
-              {selected.type === "windmill" && (
+              {!legacyArchived && selected.type === "windmill" && (
                 <div className="mt-3 rounded-2xl bg-leaf-50 px-4 py-3">
                   <div className="flex items-center justify-between text-sm font-medium text-leaf-700">
                     <span className="inline-flex items-center gap-2"><Wind className="h-4 w-4" /> 风车能量 · 今日复习 ×2 金币</span>
@@ -741,7 +746,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
                     <div className="px-2 pb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">{cat === "building" ? "建筑" : "装饰"}</div>
                     <div className="space-y-1.5">
                       {BUILDING_CATALOG.filter((d) => d.category === cat && d.buildCost > 0).map((def) => {
-                        const locked = player.level < def.unlockLevel;
+                        const locked = !legacyArchived && player.level < def.unlockLevel;
                         const owned = ownedCount(def.type);
                         const soldOut = def.unique && owned > 0;
                         const affordable = player.coins >= def.buildCost;
@@ -802,7 +807,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
                     <div className="text-xs text-slate-400">总等级</div>
                   </div>
                 </div>
-                {progress.nextUnlock ? (
+                {!legacyArchived && (progress.nextUnlock ? (
                   <div className="flex items-center gap-3 rounded-2xl bg-ocean-50 p-3">
                     <BuildingPreview type={progress.nextUnlock.type} level={1} className="h-12 w-12 rounded-xl bg-white" />
                     <div className="text-sm">
@@ -812,7 +817,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
                   </div>
                 ) : (
                   <div className="rounded-2xl bg-sun-100 p-3 text-sm font-semibold text-sun-600">全部建筑已解锁！</div>
-                )}
+                ))}
 
                 {/* 居民 */}
                 <div className="rounded-2xl bg-sand-50 p-3">
@@ -834,7 +839,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
                 {/* 群岛 */}
                 <div className="rounded-2xl bg-ocean-50/60 p-3">
                   <div className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-                    <Crown className="h-4 w-4 text-sun-500" /> 群岛 · 按词库解锁的邻岛
+                    <Crown className="h-4 w-4 text-sun-500" /> {legacyArchived ? "旧版邻岛记录" : "群岛 · 按词库解锁的邻岛"}
                   </div>
                   <div className="mt-2 space-y-1.5">
                     {island.archipelago.map((isle) => (
@@ -847,11 +852,11 @@ export function IslandView({ initial }: { initial: IslandState }) {
                           </div>
                           <ProgressBar value={Math.min(isle.learned, isle.unlockNeed)} max={isle.unlockNeed} className="mt-1" height="h-1.5" barClassName={isle.unlocked ? "bg-leaf-500" : "bg-ocean-500"} />
                         </div>
-                        {isle.unlocked && !isle.claimed && (
+                        {!legacyArchived && isle.unlocked && !isle.claimed && (
                           <Button size="sm" variant="sun" loading={pending} onClick={() => doClaimIsle(isle.slug, isle.name)}>领奖</Button>
                         )}
                         {isle.unlocked && isle.claimed && <span className="text-xs text-leaf-600">已解锁</span>}
-                        {!isle.unlocked && (
+                        {!legacyArchived && !isle.unlocked && (
                           <Link href="/study" className="text-xs font-medium text-ocean-600 hover:underline">去学习</Link>
                         )}
                       </div>
@@ -907,7 +912,7 @@ export function IslandView({ initial }: { initial: IslandState }) {
           )}
         </div>
       </div>
-      <RaidModal summary={island.raid} open={raidOpen} onClose={() => { setRaidOpen(false); router.refresh(); }} />
+      {!legacyArchived && <RaidModal summary={island.raid} open={raidOpen} onClose={() => { setRaidOpen(false); router.refresh(); }} />}
       <ConfirmDialog state={confirm.state} onClose={confirm.close} />
     </div>
   );

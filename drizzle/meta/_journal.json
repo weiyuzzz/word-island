@@ -134,6 +134,13 @@
       "when": 1796816642663,
       "tag": "0018_quiet_archive",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796931270356,
+      "tag": "0019_p0-legacy-game-settlements",
+      "breakpoints": true
     }
   ]
 }

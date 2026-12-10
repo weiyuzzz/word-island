@@ -35,7 +35,9 @@ export function ImportProgressButton() {
           toast({
             kind: "success",
             title: "备份已恢复",
-            description: `词库 ${s.decks} 个 · 单词 ${s.words} 个 · SRS 进度 ${s.wordProgress} 条 · 任务进度 ${s.playerQuests} 项 · 道具 ${s.inventory} 件 · 建筑 ${s.buildings} 座 · 任务领取 ${s.taskClaims} 条`,
+            description: s.assetRestoreDeferred
+              ? `词库 ${s.decks} 个 · 单词 ${s.words} 个 · SRS 进度 ${s.wordProgress} 条。旧金币和物品可由管理员核对后恢复。`
+              : `词库 ${s.decks} 个 · 单词 ${s.words} 个 · SRS 进度 ${s.wordProgress} 条 · 任务进度 ${s.playerQuests} 项 · 道具 ${s.inventory} 件 · 建筑 ${s.buildings} 座 · 任务领取 ${s.taskClaims} 条`,
           });
         });
       },
