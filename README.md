@@ -146,7 +146,14 @@ src/
 │   ├── island/           # 岛屿建造与商店
 │   ├── garden/           # 词汇花园
 │   ├── vocab/            # 词库管理
-│   └── stats/            # 统计
+│   ├── reading/          # 书屿 · 每日三读与阅读器
+│   ├── notes/            # 拾贝笔记（知识库）
+│   ├── books/ bookshelf/ # 词书与书架
+│   ├── achievements/     # 成就
+│   ├── stats/            # 统计
+│   ├── admin/            # 后台管理（管理员专属）
+│   ├── login/ change-password/ devices/ download/
+│   └── api/              # health / tts 等接口
 ├── components/
 │   ├── map/              # world-map / expedition / battle-scene / scene-canvas / scene-math / monster-art
 │   │   └── __tests__/    # Canvas 词贝布局与命中判定的纯函数单测
@@ -154,15 +161,20 @@ src/
 │   │   └── __tests__/    # 投影、深度排序、裁剪、着色、网格与场景装配单测
 │   ├── island/           # island-world（3D 装配）/ island-3d / 原 SVG 平面视图
 │   ├── garden/           # garden-world / garden-3d / plant-positions / 原卡片网格
+│   ├── reading/          # 阅读器与点词词卡
+│   ├── auth/             # 登录 / 注册表单
 │   ├── study/  shop/  vocab/
 │   └── ui.tsx            # 通用组件、发音、Toast
 ├── server/               # 服务端领域逻辑与 Server Actions
 │   ├── exploration.ts    # 探索、战斗、奖励、防重复发奖
 │   ├── player.ts         # 玩家档案与首次播种
+│   ├── auth.ts session.ts rate-limit.ts   # 账号、会话与限流
+│   ├── reading.ts reading-source.ts user-articles.ts  # 阅读选文与文章池
 │   ├── study.ts  quests.ts  garden.ts  island.ts  vocab.ts
 │   └── __tests__/        # 真实数据库集成测试
 ├── lib/
 │   ├── game/             # 题目生成、SRS、经济、类型契约
+│   ├── reading/  vocab/  # 阅读与词库纯逻辑
 │   ├── types.ts  utils.ts
 │   └── __tests__/
 ├── data/                 # 内置词库、区域/怪物/NPC 配置
